@@ -1,4 +1,27 @@
-# Deploy Nookwise to Cloudflare Pages (with the AI assistant)
+# Deploy Nookwise to Cloudflare (with the AI assistant)
+
+This package works both as a **Cloudflare Worker** (what the dashboard now
+creates by default from "Import a repository") and as a **Pages** project.
+The AI is already declared in `wrangler.jsonc` (`"ai": { "binding": "AI" }`),
+so as a Worker you don't add the binding by hand.
+
+## If you see "Bindings cannot be added to a Worker that only has static assets"
+Your Worker was deployed from an older package without `wrangler.jsonc`, so
+Cloudflare treated it as a static website only. Upload this new version:
+1. In your GitHub repository, upload the new files (at least `wrangler.jsonc`,
+   the `worker/` folder and `package.json`), replacing the old ones → Commit.
+2. Cloudflare → Workers & Pages → **nookwise** → Settings → **Builds**:
+   - Build command: `npm run build`
+   - Deploy command: `npx wrangler deploy`
+   - Variable `NODE_VERSION` = `22` (under Build variables)
+3. The commit triggers a new build. When it finishes, Settings → Bindings shows
+   **AI (Workers AI)**. Then check the AI (section "Check that the AI is working").
+From your computer instead: `npm install`, then `npm run deploy` (runs
+`wrangler login` the first time).
+`"name"` in `wrangler.jsonc` must match your Worker's name (default `nookwise`).
+
+---
+# Alternative: Pages project
 
 You need: a free Cloudflare account, and either a GitHub account (Path A) or
 Node.js 20.19+ on your computer (Path B). Do not use the dashboard's

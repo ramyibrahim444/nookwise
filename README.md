@@ -35,7 +35,7 @@ site editor is open to everyone. With Supabase:
 
 ## Publish for free
 
-### Option A — Cloudflare Pages (recommended: free hosting + free AI)
+### Option A — Cloudflare Workers or Pages (recommended: free hosting + free AI)
 Follow **DEPLOY-CLOUDFLARE.md** step by step. It includes how to turn on the AI
 and a built-in check (`/api/assistant?test=1`) to confirm it works.
 
