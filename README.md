@@ -1,4 +1,4 @@
-# Nookwise — home finishing website (English / العربية)
+# Architectly — home finishing website (English / العربية)
 
 A static React site (Vite + Tailwind) with two optional add-ons:
 - an AI assistant endpoint (`functions/api/assistant.ts`), and
@@ -69,6 +69,13 @@ in the website code. Free-tier limits and model names change; if a model is
 retired, set `AI_MODEL`, `GROQ_MODEL` or `GEMINI_MODEL` in the host's settings, with no code change.
 
 ## What the AI does
+- Every studio window has its own assistant (bottom corner) that answers about
+  what's on screen, accepts photos and drawings, and offers one-click "Apply"
+  changes with Undo: room layouts, room sizes from a photo, rooms from a floor
+  plan, colours, and finishing choices.
+- Realistic pictures of a room from the 3D view or a photo (see
+  DEPLOY-CLOUDFLARE.md → Realistic pictures).
+
 - Design guide chat: answers finishing questions using the visitor's rooms and
   concept, and can change wall/floor/accent colours or switch concepts.
 - "Ask the assistant" on every plan step.
@@ -80,3 +87,8 @@ suggestions and says so.
 - "Download PDF" opens the print dialog with only the plan; choose "Save as PDF".
 - Without Supabase, the site editor is open to every visitor and changes only
   that visitor's browser — set up Supabase before relying on it as an admin area.
+
+## Local brands, finishes and prices
+
+Paint (Jotun, GLC, SCIB, Sipes), floor and wall tiles (Cleopatra, Royal, Gemma, Prima, Lecico, marble yards, HDF) and the brands offered for furniture, carpets, kitchens, sanitaryware, appliances and lighting live in `src/lib/nook-brands.ts`.
+Edit `PROVIDERS` and `FINISHES` there to add a brand, a product line, a shade or to update a price (prices are rough 2026 guides in EGP; `price: null` shows "ask the store"). Rebuild and redeploy after editing.
