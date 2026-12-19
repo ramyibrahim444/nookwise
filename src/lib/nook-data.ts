@@ -68,7 +68,7 @@ export const DEFAULT_CONTENT: SiteContent = {
     {
       id: "f5",
       q: "Can I export my plan?",
-      a: "Download the full plan as a PDF to print, or as an Excel workbook to share with a contractor or track costs.",
+      a: "Download the full plan as a PDF to print, or as an Excel workbook to share with a finishing office or track costs.",
     },
   ],
   pages: [],
@@ -101,7 +101,18 @@ export interface Room {
   px?: number; pz?: number;
   /** Chosen paint, floor and wall-tile finishes; unset surfaces use the concept colours. */
   finish?: RoomFinish;
+  /** Floor of the home: 0 ground (or the only floor), 1 first, 2 second, 3 roof level. */
+  level?: number;
+  /** Saved design options for this room; the room shows the active one. */
+  options?: RoomOption[];
+  activeOption?: string;
 }
+
+/** A saved design of one room: its furniture and finishes. */
+export interface RoomOption { id: string; name: string; items: PlacedItem[]; finish?: RoomFinish; savedAt: string }
+
+/** A saved whole-home view: which option each room shows. */
+export interface HomeView { id: string; name: string; picks: Record<string, string>; savedAt: string }
 
 const mk = (id: string, name: string, type: RoomType, width: number, length: number, height: number): Room =>
   ({ id, name, type, width, length, height, items: defaultItems(type, width, length) });

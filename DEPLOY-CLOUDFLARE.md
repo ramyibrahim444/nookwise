@@ -117,6 +117,14 @@ Follow "Accounts and admin" in README.md, then add `VITE_SUPABASE_URL` and
 variables, needed at build time) and redeploy. For Path B, put them in a `.env`
 file next to package.json before `npm run build`.
 
+## Optional: email, WhatsApp and SMS notifications
+
+In-app notifications always work. To also send email, WhatsApp or SMS, add the
+keys listed in README.md → "Notifications" under Settings → Variables and
+Secrets (the Supabase service key and messaging tokens as **Secrets**), then
+redeploy. Open `https://<your-site>/api/notify` to see which channels are set up.
+After updating the site, run `supabase/schema.sql` again in Supabase (safe to re-run).
+
 ## "It works on the preview link but not on my normal link"
 
 Cloudflare builds every branch, but only the **production branch** replaces the

@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import type { Room } from "@/lib/nook-data";
 import { finish as finishById, type Pick as FinishPick } from "@/lib/nook-brands";
-import { catalogItem, clampItem, customTile, type PlacedItem, type RoomType, type Tone } from "@/lib/nook-catalog";
+import { clampItem, customTile, isOutdoor, isWet, itemDims, type PlacedItem, type RoomType, type Tone } from "@/lib/nook-catalog";
 import { texture, TEX_SIZE, type TexKind } from "@/lib/nook-textures";
 import type { RoomDoor, Side } from "@/lib/nook-home";
 
@@ -41,6 +41,10 @@ const WINDOWS: Record<RoomType, { side: Side; f: number; w: number; h: number; s
   dining: { side: "right", f: 0, w: 1.4, h: 1.4, sill: 0.8 },
   corridor: null,
   balcony: { side: "back", f: 0, w: 2.4, h: 1.9, sill: 0.4 },
+  garden: null, roof: null, elevator: null, dressing: null, storage: null,
+  stairs: { side: "right", f: 0, w: 1.0, h: 1.6, sill: 0.9 },
+  laundry: { side: "back", f: 0.25, w: 0.6, h: 0.6, sill: 1.6 },
+  maid: { side: "right", f: 0, w: 1.0, h: 1.2, sill: 0.9 },
 };
 
 const TONES: Record<Exclude<Tone, "accent">, { color: string; rough: number; metal?: number; opacity?: number; tex?: TexKind; emissive?: boolean }> = {
@@ -60,6 +64,8 @@ const TONES: Record<Exclude<Tone, "accent">, { color: string; rough: number; met
   mirror: { color: "#e3e9ec", rough: 0.04, metal: 1 },
   light: { color: "#fff4d6", rough: 0.5, emissive: true },
   art: { color: "#d9c7a6", rough: 0.7, tex: "marble" },
+  water: { color: "#5fa8c7", rough: 0.05, opacity: 0.82 },
+  rattan: { color: "#a57c4f", rough: 0.85, tex: "fabric" },
 };
 const SOFT = new Set<Tone>(["fabric", "linen", "leather", "accent"]);
 
@@ -78,7 +84,7 @@ function photoTexture(src: string, repeat = false) {
 
 /** Texture, tint and real-world texture size (metres) for a chosen finish, or the fallback. */
 interface SurfaceLook { map: THREE.Texture; color: string; size: number; rough: number }
-const TILES_PER_TEX: Partial<Record<TexKind, number>> = { tiles: 2, smallTiles: 4, subway: 4, marble: 2 };
+const TILES_PER_TEX: Partial<Record<TexKind, number>> = { tiles: 2, smallTiles: 4, subway: 4, marble: 2, hex: 4, pavers: 4, terrazzo: 2 };
 function lookFor(pick: FinishPick | undefined, fallback: { tex: TexKind; color: string; rough: number }): SurfaceLook {
   if (pick?.p.startsWith("mine:")) {
     const t = customTile(pick.p.slice(5));
@@ -87,9 +93,11 @@ function lookFor(pick: FinishPick | undefined, fallback: { tex: TexKind; color: 
   const f = finishById(pick?.p);
   if (f && f.tex !== "paint" && pick) {
     const cm = (f.sizeCm?.[0] ?? 60) / 100;
-    const size = f.tex === "planks" ? TEX_SIZE.planks * (cm / 1.2) : cm * (TILES_PER_TEX[f.tex] ?? 1);
-    return { map: texture(f.tex), color: pick.c, size, rough: f.tex === "marble" ? 0.16 : f.tex === "planks" ? 0.55 : 0.28 };
+    const size = f.tex === "planks" ? TEX_SIZE.planks * (cm / 1.2) : f.tex === "deck" ? ((f.sizeCm?.[1] ?? 14) / 100) * 8 : f.tex === "grass" || f.tex === "concrete" ? TEX_SIZE[f.tex] : cm * (TILES_PER_TEX[f.tex] ?? 1);
+    return { map: texture(f.tex), color: pick.c, size, rough: f.tex === "marble" ? 0.16 : f.tex === "planks" || f.tex === "deck" ? 0.55 : f.tex === "grass" ? 0.95 : f.tex === "concrete" ? 0.6 : 0.28 };
   }
+  // A product added by an admin or shop: its colour on the usual surface look.
+  if (pick?.p.startsWith("custom:")) return { map: texture(fallback.tex), color: pick.c, size: TEX_SIZE[fallback.tex], rough: fallback.rough };
   return { map: texture(fallback.tex), color: fallback.color, size: TEX_SIZE[fallback.tex], rough: fallback.rough };
 }
 
@@ -163,10 +171,13 @@ export function buildRoom(parent: THREE.Object3D, room: Room, o: BuildOptions, b
     return x;
   };
 
-  const wet = type === "bathroom" || type === "kitchen";
+  const wet = isWet(type);
+  const outdoor = isOutdoor(type);
+  // Garden boundary walls and roof parapets are low; everything else is full height.
+  const wallH = outdoor ? (type === "roof" ? 1.1 : 1.8) : h;
   // Floor.
-  const fKind: TexKind = type === "bathroom" ? "smallTiles" : wet ? "tiles" : o.floorStyle === "hdf" ? "planks" : o.floorStyle === "marble" ? "marble" : "tiles";
-  const fl = lookFor(room.finish?.floor, { tex: fKind, color: wet ? "#d9d3c9" : o.floor, rough: fKind === "marble" ? 0.18 : fKind === "planks" ? 0.55 : 0.32 });
+  const fKind: TexKind = outdoor ? "pavers" : type === "bathroom" ? "smallTiles" : wet ? "tiles" : o.floorStyle === "hdf" ? "planks" : o.floorStyle === "marble" ? "marble" : "tiles";
+  const fl = lookFor(room.finish?.floor, { tex: fKind, color: outdoor ? (type === "roof" ? "#d2c3ad" : "#b9b1a3") : wet ? "#d9d3c9" : o.floor, rough: fKind === "marble" ? 0.18 : fKind === "planks" ? 0.55 : 0.32 });
   const floorMat = mat({ color: fl.color, map: fl.map, roughness: fl.rough, metalness: 0 });
   const fg = new THREE.PlaneGeometry(w, l);
   scaleUV(fg, w / fl.size, l / fl.size);
@@ -174,7 +185,8 @@ export function buildRoom(parent: THREE.Object3D, room: Room, o: BuildOptions, b
   floorMesh.rotation.x = -Math.PI / 2;
   parent.add(floorMesh);
 
-  if (o.walk) {
+  // Open-air spaces and stairwells have no ceiling (the stairs rise into the well).
+  if (o.walk && !outdoor && type !== "stairs") {
     const cg = new THREE.PlaneGeometry(w, l);
     const ceil = mesh(cg, mat({ color: "#fbfaf7", roughness: 0.95 }), false);
     ceil.rotation.x = Math.PI / 2;
@@ -222,7 +234,7 @@ export function buildRoom(parent: THREE.Object3D, room: Room, o: BuildOptions, b
     const holes: { a: number; b: number; bottom: number; top: number; door: boolean }[] = [];
     for (const d of doors.filter((x) => x.side === side)) {
       const c = alongFor(side, d.at);
-      holes.push({ a: c - d.width / 2, b: c + d.width / 2, bottom: 0, top: Math.min(2.1, h - 0.1), door: true });
+      holes.push({ a: c - d.width / 2, b: c + d.width / 2, bottom: 0, top: outdoor ? wallH : Math.min(2.1, h - 0.1), door: true });
     }
     const win: Win | null = winDef && winDef.side === side && !o.shared?.includes(side) ? { side, at: winDef.f * si.len, w: Math.min(winDef.w, si.len - 0.6), h: winDef.h, sill: Math.min(winDef.sill, h - winDef.h - 0.15) } : null;
     if (win && !holes.some((x) => x.a < win.at + win.w / 2 + 0.1 && x.b > win.at - win.w / 2 - 0.1)) {
@@ -242,12 +254,13 @@ export function buildRoom(parent: THREE.Object3D, room: Room, o: BuildOptions, b
     };
     let cur = -si.len / 2;
     for (const ho of holes) {
-      piece(cur, ho.a, 0, h);
-      piece(ho.a, ho.b, ho.top, h);
+      piece(cur, ho.a, 0, wallH);
+      piece(ho.a, ho.b, ho.top, wallH);
       if (ho.bottom > 0) piece(ho.a, ho.b, 0, ho.bottom);
       // Frame / casing and glass or door leaf.
       const fw = 0.06;
       const ow = ho.b - ho.a, oh = ho.top - ho.bottom;
+      if (outdoor) { cur = ho.b; continue; }
       for (const [fx, fy, fwid, fhei] of [[ho.a - fw / 2, ho.bottom + oh / 2, fw, oh + fw], [ho.b + fw / 2, ho.bottom + oh / 2, fw, oh + fw], [(ho.a + ho.b) / 2, ho.top + fw / 2, ow + fw * 2, fw]] as const) {
         const f = mesh(new THREE.BoxGeometry(fwid, fhei, th + 0.03), frameMat);
         f.position.set(fx, fy, wz);
@@ -263,7 +276,7 @@ export function buildRoom(parent: THREE.Object3D, room: Room, o: BuildOptions, b
         const mull = mesh(new THREE.BoxGeometry(0.04, oh, 0.05), mat({ color: "#3a3c40", roughness: 0.4, metalness: 0.6 }));
         mull.position.set((ho.a + ho.b) / 2, ho.bottom + oh / 2, wz);
         g.add(mull);
-      } else if (!o.walk) {
+      } else if (!o.walk && !outdoor) {
         const leaf = mesh(new THREE.BoxGeometry(ow - 0.02, oh - 0.01, 0.04), leafMat);
         leaf.position.set((ho.a + ho.b) / 2, oh / 2, -th / 2);
         g.add(leaf);
@@ -273,9 +286,15 @@ export function buildRoom(parent: THREE.Object3D, room: Room, o: BuildOptions, b
       }
       cur = ho.b;
     }
-    piece(cur, si.len / 2, 0, h);
+    piece(cur, si.len / 2, 0, wallH);
+    if (outdoor) {
+      // Coping stone on top of the parapet / boundary wall.
+      const cap = mesh(new THREE.BoxGeometry(si.len, 0.05, th + 0.08), mat({ color: "#e9e4da", map: texture("marble"), roughness: 0.3 }));
+      cap.position.set(0, wallH + 0.025, wz);
+      g.add(cap);
+    }
     // Skirting and (kitchen) splash-back tiles.
-    if (type !== "bathroom") {
+    if (type !== "bathroom" && !outdoor) {
       let c2 = -si.len / 2;
       for (const ho of [...holes.filter((x) => x.door), { a: si.len / 2, b: si.len / 2 }]) {
         if (ho.a - c2 > 0.01) {
@@ -299,70 +318,22 @@ export function buildRoom(parent: THREE.Object3D, room: Room, o: BuildOptions, b
   }
 
   // Furniture.
-  const accentMat = mat({ color: o.accent, map: texture("fabric"), roughness: 0.9 });
-  const tones = new Map<Tone, THREE.Material>();
-  const toneMat = (tn: Tone) => {
-    if (tn === "accent") return accentMat;
-    let m = tones.get(tn);
-    if (!m) {
-      const d = TONES[tn];
-      m = mat({
-        color: tn === "art" ? o.accent : d.color, roughness: d.rough, metalness: d.metal ?? 0,
-        ...(d.tex ? { map: texture(d.tex) } : {}),
-        ...(d.opacity !== undefined ? { transparent: true, opacity: d.opacity } : {}),
-        ...(d.emissive ? { emissive: new THREE.Color(d.color), emissiveIntensity: 2.2 } : {}),
-      });
-      tones.set(tn, m);
-    }
-    return m;
-  };
+  const makeItem = itemMaker(track, o.accent);
   const selMat = track(new THREE.LineBasicMaterial({ color: "#ea580c" }));
   const groups = new Map<string, THREE.Group>();
   const marks: THREE.Object3D[] = [];
   for (const raw of room.items) {
     const it: PlacedItem = clampItem(raw, w, l);
-    const c = catalogItem(it.kind);
-    if (!c) continue;
-    const g = new THREE.Group();
+    const built = makeItem(it);
+    if (!built) continue;
+    const { g, dims, top } = built;
     g.position.set(it.x, 0, it.z);
     g.rotation.y = (it.rot * Math.PI) / 180;
     g.userData.itemId = it.id;
-    let topY = 0;
-    if (c.photo) {
-      const ph = c.photo.h;
-      const pm = mat({ map: photoTexture(c.photo.src), roughness: 0.85, alphaTest: 0.5, side: THREE.DoubleSide });
-      const p = mesh(new THREE.PlaneGeometry(c.w, ph), pm);
-      p.position.set(0, ph / 2, c.photo.wall ? -c.d / 2 + Math.min(0.02, c.d / 2) : 0);
-      g.add(p);
-      const sh = mesh(new THREE.CircleGeometry(0.5, 32), track(new THREE.MeshBasicMaterial({ color: "#000", transparent: true, opacity: 0.16, depthWrite: false })), false, false);
-      sh.rotation.x = -Math.PI / 2;
-      sh.scale.set(c.w * 0.95, c.d * 0.95, 1);
-      sh.position.y = 0.004;
-      g.add(sh);
-      topY = ph;
-    }
-    for (const [shape, pw, ph, pd, px, py, pz, tone] of c.parts) {
-      const m = toneMat(tone);
-      let geo: THREE.BufferGeometry;
-      if (shape === "box") {
-        const r = Math.min(0.05, Math.min(pw, ph, pd) / 2 - 0.002);
-        const soft = SOFT.has(tone) && r > 0.01;
-        geo = soft ? softBox(pw, ph, pd, r) : new THREE.BoxGeometry(pw, ph, pd);
-        const tx = TONES[tone as Exclude<Tone, "accent">]?.tex ?? (tone === "accent" ? "fabric" : undefined);
-        if (tx && soft) scaleUV(geo, 1 / TEX_SIZE[tx], 1 / TEX_SIZE[tx]);
-        else if (tx) scaleUV(geo, Math.max(pw, pd) / TEX_SIZE[tx], ph / TEX_SIZE[tx]);
-      } else if (shape === "cyl") geo = new THREE.CylinderGeometry(pw / 2, pw / 2, ph, 32);
-      else geo = new THREE.SphereGeometry(1, 24, 16);
-      const x = mesh(geo, m, tone !== "glass" && tone !== "light", tone !== "light");
-      if (shape === "ball") x.scale.set(pw / 2, ph / 2, pd / 2);
-      x.position.set(px, py, pz);
-      g.add(x);
-      topY = Math.max(topY, py + ph / 2);
-    }
     if (it.id === o.selectedId) {
-      const bg = track(new THREE.BoxGeometry(c.w + 0.06, topY + 0.04, c.d + 0.06));
+      const bg = track(new THREE.BoxGeometry(dims.w + 0.06, top + 0.04, dims.d + 0.06));
       const e = new THREE.LineSegments(track(new THREE.EdgesGeometry(bg)), selMat);
-      e.position.y = (topY + 0.04) / 2;
+      e.position.y = (top + 0.04) / 2;
       g.add(e);
       marks.push(e);
     }
@@ -370,6 +341,82 @@ export function buildRoom(parent: THREE.Object3D, room: Room, o: BuildOptions, b
     groups.set(it.id, g);
   }
   return { groups, marks, walls };
+}
+
+/**
+ * Builds placed items: the chosen type's shape, scaled to the chosen size,
+ * with the chosen colour on the item's main surface. Shared by the room views,
+ * the walk-through and catalogue pictures.
+ */
+export function itemMaker(track: <T extends { dispose: () => void }>(x: T) => T, accent: string) {
+  const mat = (p: THREE.MeshStandardMaterialParameters) => track(new THREE.MeshStandardMaterial(p));
+  const cache = new Map<string, THREE.Material>();
+  const toneMat = (tn: Tone, override?: string) => {
+    const key = `${tn}|${override ?? ""}`;
+    let m = cache.get(key);
+    if (m) return m;
+    if (tn === "accent") m = mat({ color: override ?? accent, map: texture("fabric"), roughness: 0.9 });
+    else {
+      const d = TONES[tn];
+      m = mat({
+        color: override ?? (tn === "art" ? accent : d.color), roughness: d.rough, metalness: d.metal ?? 0,
+        ...(d.tex ? { map: texture(d.tex) } : {}),
+        ...(d.opacity !== undefined ? { transparent: true, opacity: d.opacity } : {}),
+        ...(d.emissive ? { emissive: new THREE.Color(d.color), emissiveIntensity: 2.2 } : {}),
+      });
+    }
+    cache.set(key, m);
+    return m;
+  };
+  return (it: Pick<PlacedItem, "kind" | "variant" | "size" | "color">) => {
+    const dims = itemDims(it);
+    if (!dims) return null;
+    const { c } = dims;
+    const g = new THREE.Group();
+    const body = new THREE.Group();
+    const sx = dims.w / dims.baseW, sy = dims.h / dims.baseH, sz = dims.d / dims.baseD;
+    body.scale.set(sx, sy, sz);
+    body.position.y = dims.lo * (1 - sy);
+    g.add(body);
+    const mainTone: Tone | undefined = c.main ?? (c.parts.some((p) => p[7] === "accent") ? "accent" : undefined);
+    const color = it.color && /^#[0-9a-f]{6}$/i.test(it.color) ? it.color : undefined;
+    if (c.photo) {
+      const ph = c.photo.h;
+      const pm = mat({ map: photoTexture(c.photo.src), roughness: 0.85, alphaTest: 0.5, side: THREE.DoubleSide });
+      const p = new THREE.Mesh(track(new THREE.PlaneGeometry(c.w, ph)), pm);
+      p.castShadow = true;
+      p.position.set(0, ph / 2, c.photo.wall ? -c.d / 2 + Math.min(0.02, c.d / 2) : 0);
+      body.add(p);
+      const sh = new THREE.Mesh(track(new THREE.CircleGeometry(0.5, 32)), track(new THREE.MeshBasicMaterial({ color: "#000", transparent: true, opacity: 0.16, depthWrite: false })));
+      sh.rotation.x = -Math.PI / 2;
+      sh.scale.set(c.w * 0.95, c.d * 0.95, 1);
+      sh.position.y = 0.004;
+      body.add(sh);
+    }
+    for (const part of dims.parts) {
+      const [shape, pw, ph, pd, px, py, pz, tone] = part;
+      const ry = part.length > 8 ? (part as readonly unknown[])[8] as number : 0;
+      const m = toneMat(tone, color && tone === mainTone ? color : undefined);
+      let geo: THREE.BufferGeometry;
+      if (shape === "box") {
+        const r = Math.min(0.05, Math.min(pw, ph, pd) / 2 - 0.002);
+        const soft = SOFT.has(tone) && r > 0.01;
+        geo = track(soft ? softBox(pw, ph, pd, r) : new THREE.BoxGeometry(pw, ph, pd));
+        const tx = TONES[tone as Exclude<Tone, "accent">]?.tex ?? (tone === "accent" ? "fabric" : undefined);
+        if (tx && soft) scaleUV(geo, 1 / TEX_SIZE[tx], 1 / TEX_SIZE[tx]);
+        else if (tx) scaleUV(geo, Math.max(pw, pd) / TEX_SIZE[tx], ph / TEX_SIZE[tx]);
+      } else if (shape === "cyl") geo = track(new THREE.CylinderGeometry(pw / 2, pw / 2, ph, 32));
+      else geo = track(new THREE.SphereGeometry(1, 24, 16));
+      const x = new THREE.Mesh(geo, m);
+      x.castShadow = tone !== "glass" && tone !== "light" && tone !== "water";
+      x.receiveShadow = tone !== "light";
+      if (shape === "ball") x.scale.set(pw / 2, ph / 2, pd / 2);
+      x.position.set(px, py, pz);
+      if (ry) x.rotation.y = ry;
+      body.add(x);
+    }
+    return { g, dims, top: dims.lo + dims.h };
+  };
 }
 
 /** Scene-wide lighting and image settings for a realistic look. */

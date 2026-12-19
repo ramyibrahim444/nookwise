@@ -2,10 +2,18 @@
 // that connect rooms whose walls touch. Plan coordinates are metres; x runs left
 // to right and z runs from the top (back) of the plan to the bottom (front).
 import type { Room } from "@/lib/nook-data";
+import type { RoomType } from "@/lib/nook-catalog";
 
 export type Side = "back" | "front" | "left" | "right";
 
-export interface PlacedRoom { room: Room; x0: number; z0: number; x1: number; z1: number }
+/** A room on the plan; `level` is its floor (0 ground). */
+export interface PlacedRoom { room: Room; x0: number; z0: number; x1: number; z1: number; level: number }
+
+/** Floor-to-floor height used to stack floors in the walk-through. */
+export const LEVEL_H = 3.2;
+export const levelOf = (r: Room) => r.level ?? 0;
+/** Stairs and elevators connect floors. */
+export const isConnector = (t: RoomType) => t === "stairs" || t === "elevator";
 
 /** A doorway between two rooms, in plan coordinates. */
 export interface Door { a: string; b: string; x: number; z: number; /** "x": the opening runs along x (a horizontal wall). */ along: "x" | "z"; width: number }
@@ -16,36 +24,42 @@ export interface RoomDoor { side: Side; at: number; width: number; to: string }
 export const DOOR_W = 0.9;
 const TOUCH = 0.2;
 
-/** Rooms with a plan position; rooms without one are packed into rows. */
+/** Rooms with a plan position; rooms without one are packed into rows (each floor separately). */
 export function homeLayout(rooms: Room[]): PlacedRoom[] {
   const out: PlacedRoom[] = [];
-  const fixed = rooms.filter((r) => typeof r.px === "number" && typeof r.pz === "number");
-  for (const r of fixed) out.push({ room: r, x0: r.px!, z0: r.pz!, x1: r.px! + r.width, z1: r.pz! + r.length });
-  let cx = 0, cz = fixed.length ? Math.max(...out.map((p) => p.z1)) : 0, rowH = 0;
-  for (const r of rooms) {
-    if (fixed.includes(r)) continue;
-    if (cx > 0 && cx + r.width > 10) { cx = 0; cz += rowH; rowH = 0; }
-    out.push({ room: r, x0: cx, z0: cz, x1: cx + r.width, z1: cz + r.length });
-    cx += r.width;
-    rowH = Math.max(rowH, r.length);
+  for (const level of [...new Set(rooms.map(levelOf))]) {
+    const here = rooms.filter((r) => levelOf(r) === level);
+    const fixed = here.filter((r) => typeof r.px === "number" && typeof r.pz === "number");
+    const mine: PlacedRoom[] = fixed.map((r) => ({ room: r, x0: r.px!, z0: r.pz!, x1: r.px! + r.width, z1: r.pz! + r.length, level }));
+    let cx = 0, cz = mine.length ? Math.max(...mine.map((p) => p.z1)) : 0, rowH = 0;
+    for (const r of here) {
+      if (fixed.includes(r)) continue;
+      if (cx > 0 && cx + r.width > 10) { cx = 0; cz += rowH; rowH = 0; }
+      mine.push({ room: r, x0: cx, z0: cz, x1: cx + r.width, z1: cz + r.length, level });
+      cx += r.width;
+      rowH = Math.max(rowH, r.length);
+    }
+    out.push(...mine);
   }
   return rooms.map((r) => out.find((p) => p.room.id === r.id)!);
 }
 
-/** Positions for every room so they all touch (rows of up to 10 m). */
+/** Positions for every room so they all touch (rows of up to 10 m); stairs and elevators line up across floors. */
 export function autoArrange(rooms: Room[]): Record<string, { px: number; pz: number }> {
-  const order = [...rooms].sort((a, b) => rank(a) - rank(b));
   const res: Record<string, { px: number; pz: number }> = {};
-  let cx = 0, cz = 0, rowH = 0;
-  for (const r of order) {
-    if (cx > 0 && cx + r.width > 10) { cx = 0; cz += rowH; rowH = 0; }
-    res[r.id] = { px: round(cx), pz: round(cz) };
-    cx += r.width;
-    rowH = Math.max(rowH, r.length);
+  for (const level of [...new Set(rooms.map(levelOf))]) {
+    const order = rooms.filter((r) => levelOf(r) === level).sort((a, b) => rank(a) - rank(b));
+    let cx = 0, cz = 0, rowH = 0;
+    for (const r of order) {
+      if (cx > 0 && cx + r.width > 10) { cx = 0; cz += rowH; rowH = 0; }
+      res[r.id] = { px: round(cx), pz: round(cz) };
+      cx += r.width;
+      rowH = Math.max(rowH, r.length);
+    }
   }
   return res;
 }
-const RANK: Record<string, number> = { balcony: 0, living: 1, dining: 2, kitchen: 3, corridor: 4, bedroom: 5, bathroom: 6 };
+const RANK: Record<string, number> = { stairs: -2, elevator: -1, balcony: 0, living: 1, dining: 2, kitchen: 3, corridor: 4, bedroom: 5, dressing: 5.5, bathroom: 6, laundry: 7, maid: 7.5, storage: 8, garden: 8.5, roof: 9 };
 const rank = (r: Room) => RANK[r.type] ?? 9;
 const round = (v: number) => Math.round(v * 100) / 100;
 
@@ -55,6 +69,7 @@ export function findDoors(placed: PlacedRoom[]): Door[] {
   for (let i = 0; i < placed.length; i++) {
     for (let j = i + 1; j < placed.length; j++) {
       const A = placed[i], B = placed[j];
+      if (A.level !== B.level) continue;
       const ox0 = Math.max(A.x0, B.x0), ox1 = Math.min(A.x1, B.x1);
       const oz0 = Math.max(A.z0, B.z0), oz1 = Math.min(A.z1, B.z1);
       const width = (span: number) => Math.min(DOOR_W, span - 0.2);
@@ -129,7 +144,7 @@ export const doorBetween = (doors: Door[], a: string, b: string) => doors.find((
 export function sharedSides(p: PlacedRoom, placed: PlacedRoom[]): Side[] {
   const out = new Set<Side>();
   for (const o of placed) {
-    if (o === p) continue;
+    if (o === p || o.level !== p.level) continue;
     const ox = Math.min(p.x1, o.x1) - Math.max(p.x0, o.x0), oz = Math.min(p.z1, o.z1) - Math.max(p.z0, o.z0);
     if (ox > 0.5 && Math.abs(p.z0 - o.z1) < TOUCH) out.add("back");
     if (ox > 0.5 && Math.abs(p.z1 - o.z0) < TOUCH) out.add("front");
@@ -137,4 +152,26 @@ export function sharedSides(p: PlacedRoom, placed: PlacedRoom[]): Side[] {
     if (oz > 0.5 && Math.abs(p.x1 - o.x0) < TOUCH) out.add("right");
   }
   return [...out];
+}
+
+/**
+ * A tour of every floor: each floor's rooms in walking order, returning to the
+ * stairs (or elevator) before going to the next floor.
+ */
+export function homeTour(placed: PlacedRoom[], doors: Door[], startId: string): string[] {
+  const start = placed.find((p) => p.room.id === startId) ?? placed[0];
+  if (!start) return [];
+  const levels = [...new Set(placed.map((p) => p.level))].sort((a, b) => a - b);
+  const order = [start.level, ...levels.filter((l) => l !== start.level)];
+  const out: string[] = [];
+  order.forEach((lv, i) => {
+    const here = placed.filter((p) => p.level === lv);
+    const conn = here.find((p) => isConnector(p.room.type));
+    const first = lv === start.level ? start : conn ?? here[0];
+    const seq = tourPath(doors, first.room.id);
+    for (const p of here) if (!seq.includes(p.room.id)) seq.push(p.room.id);
+    out.push(...seq);
+    if (i < order.length - 1 && conn && out[out.length - 1] !== conn.room.id) out.push(conn.room.id);
+  });
+  return out;
 }

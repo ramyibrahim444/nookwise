@@ -1,11 +1,11 @@
 import { cleanFinish } from "@/lib/nook-brands";
 import { create } from "zustand";
-import { CONCEPTS, DEFAULT_CONTENT, DEFAULT_ROOMS, type Room, type SiteContent } from "@/lib/nook-data";
+import { CONCEPTS, DEFAULT_CONTENT, DEFAULT_ROOMS, type HomeView, type Room, type RoomOption, type SiteContent } from "@/lib/nook-data";
 import { DEFAULT_CONTENT_AR, translate, type Lang, type UiKey } from "@/lib/nook-i18n";
 import { catalogItem, defaultItems, guessType, ROOM_TYPES, setCustomItems, type CustomItem, type PlacedItem } from "@/lib/nook-catalog";
 import { DEFAULT_ANSWERS, type Answers } from "@/lib/nook-plan";
 
-const KEY = "nookwise:records";
+export const KEY = "nookwise:records";
 const VERSION = 3;
 
 export interface ConsultRequest {
@@ -37,6 +37,10 @@ export interface NookData {
   answers: Answers | null;
   /** Furniture the owner added from their own photos. */
   custom: CustomItem[];
+  /** Starting point (apartment, villa…), saved whole-home views and the one shown. */
+  unitType?: string;
+  views?: HomeView[];
+  activeView?: string;
 }
 
 export type SaveState = "idle" | "saved" | "failed" | "unreadable";
@@ -82,7 +86,20 @@ export function upgradeRoom(r: unknown): Room | null {
   const clean = items.map((i) => ({ ...i, rot: typeof i.rot === "number" && Number.isFinite(i.rot) ? ((Math.round(i.rot) % 360) + 360) % 360 : 0 }));
   const pos = typeof o.px === "number" && typeof o.pz === "number" && Number.isFinite(o.px) && Number.isFinite(o.pz) ? { px: o.px, pz: o.pz } : {};
   const finish = cleanFinish(o.finish);
-  return { id: typeof o.id === "string" ? o.id : uid("r"), name, type, width, length, height, items: clean, ...pos, ...(finish ? { finish } : {}) };
+  const level = typeof o.level === "number" && o.level >= 0 && o.level <= 3 ? Math.round(o.level) : undefined;
+  const options = Array.isArray(o.options)
+    ? o.options.filter((x): x is RoomOption => !!x && typeof x === "object" && typeof x.id === "string" && typeof x.name === "string" && Array.isArray(x.items))
+      .map((x) => ({ ...x, items: x.items.filter((i) => !!i && typeof i.kind === "string" && !!catalogItem(i.kind)), finish: cleanFinish(x.finish) }))
+    : undefined;
+  return {
+    id: typeof o.id === "string" ? o.id : uid("r"), name, type, width, length, height, items: clean, ...pos, ...(finish ? { finish } : {}),
+    ...(level !== undefined ? { level } : {}), ...(options?.length ? { options, activeOption: options.some((x) => x.id === o.activeOption) ? o.activeOption : options[0].id } : {}),
+  };
+}
+
+export function upgradeViews(v: unknown): HomeView[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((x): x is HomeView => !!x && typeof x === "object" && typeof x.id === "string" && typeof x.name === "string" && !!x.picks && typeof x.picks === "object");
 }
 
 export function upgradeCustom(v: unknown): CustomItem[] {
@@ -129,7 +146,8 @@ function readStored(): ReadResult {
     const rooms = data.rooms.map(upgradeRoom).filter((r): r is Room => r !== null)
       .map((r) => { const id = seen.has(r.id) ? uid("r") : r.id; seen.add(id); return id === r.id ? r : { ...r, id }; });
     const answers = upgradeAnswers((data as Partial<NookData>).answers);
-    return { kind: "ok", data: { ...DEFAULT_DATA, ...data, lang, contentAr, rooms, answers, custom, content: rebrand({ ...DEFAULT_CONTENT, ...data.content }) } };
+    const views = upgradeViews(data.views);
+    return { kind: "ok", data: { ...DEFAULT_DATA, ...data, lang, contentAr, rooms, answers, custom, views, content: rebrand({ ...DEFAULT_CONTENT, ...data.content }) } };
   } catch {
     return { kind: "unavailable" };
   }
@@ -146,6 +164,7 @@ function pick(s: NookData): NookData {
     lang: s.lang, contentAr: s.contentAr,
     content: s.content, conceptId: s.conceptId, wall: s.wall, floor: s.floor, accent: s.accent,
     rooms: s.rooms, done: s.done, requests: s.requests, profile: s.profile, answers: s.answers, custom: s.custom,
+    unitType: s.unitType, views: s.views, activeView: s.activeView,
   };
 }
 

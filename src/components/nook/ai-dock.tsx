@@ -197,7 +197,7 @@ export function AiDock({ section, title, subject, prompts, context, room, apply,
   if (!open) {
     if (!inView) return null;
     return (
-      <Button onClick={() => setOpen(true)} className="fixed end-4 bottom-4 z-40 h-12 rounded-full px-5 shadow-xl" aria-label={`${AI_LIVE ? tx("open") : tx("openRules")}: ${sectionName}`}>
+      <Button onClick={() => setOpen(true)} className="fixed end-4 bottom-[calc(var(--nav-h,0px)+env(safe-area-inset-bottom)+1rem)] z-40 h-12 rounded-full px-5 shadow-xl max-sm:px-4" aria-label={`${AI_LIVE ? tx("open") : tx("openRules")}: ${sectionName}`}>
         {AI_LIVE ? <Sparkles className="size-4" /> : <MessageCircle className="size-4" />}
         <span>{AI_LIVE ? tx("open") : tx("openRules")}</span>
         <span className="hidden rounded-full bg-primary-foreground/20 px-2 py-0.5 text-xs sm:inline">{sectionName}</span>
@@ -208,7 +208,7 @@ export function AiDock({ section, title, subject, prompts, context, room, apply,
   return (
     <aside
       aria-label={`${AI_LIVE ? tx("ai") : tx("rules")} — ${sectionName}`}
-      className="fixed end-2 bottom-2 z-40 flex h-[min(40rem,82vh)] w-[min(27rem,calc(100vw-1rem))] flex-col overflow-hidden rounded-2xl border bg-background shadow-2xl sm:end-4 sm:bottom-4"
+      className="fixed z-50 flex flex-col overflow-hidden border bg-background shadow-2xl max-sm:inset-x-0 max-sm:top-0 max-sm:bottom-0 max-sm:pt-[env(safe-area-inset-top)] max-sm:pb-[env(safe-area-inset-bottom)] sm:end-4 sm:bottom-[calc(var(--nav-h,0px)+1rem)] sm:h-[min(40rem,calc(100dvh-var(--nav-h,0px)-6rem))] sm:w-[min(27rem,calc(100vw-2rem))] sm:rounded-2xl"
     >
       <header className="flex items-start gap-2 border-b bg-muted/50 px-4 py-3">
         <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"><Bot className="size-4" /></span>

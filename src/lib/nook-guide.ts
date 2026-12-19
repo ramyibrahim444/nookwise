@@ -20,6 +20,14 @@ const ROOM_TIPS: Record<RoomType, [string, string]> = {
   dining: ["Allow about 90 cm behind each chair and centre a pendant light over the table; plan its point before the ceiling closes.", "اترك حوالي ٩٠ سم خلف كل كرسي، وضع النجفة في منتصف السفرة؛ حدد مكان نقطتها قبل قفل السقف."],
   corridor: ["Use two-way switches at each end, a durable floor, and keep at least 1 m clear width.", "استخدم مفاتيح ديفيرتير عند الطرفين، وأرضية متينة، واترك عرضًا لا يقل عن متر."],
   balcony: ["Slope the floor outwards to the drain, use anti-slip outdoor tiles, and add a waterproof socket and light.", "اعمل ميول للخارج نحو الصفاية، استخدم بلاط خارجي مانع للانزلاق، وأضف بريزة وإضاءة مقاومة للمياه."],
+  garden: ["Plan drainage and irrigation before laying grass, keep paving 15 cm below the indoor floor, and run outdoor cables in conduit with waterproof (IP65) fittings.", "خطط للصرف والري قبل فرش النجيل، اجعل البلاط أوطى من أرضية الداخل بـ١٥ سم، ومدّ كابلات الخارج داخل خراطيم بتركيبات مقاومة للمياه (IP65)."],
+  roof: ["Waterproof and insulate before any tiles, slope to at least two drains, and check the slab can carry pergolas, planters and water tanks.", "اعزل مائيًا وحراريًا قبل البلاط، اعمل ميولًا لصفايتين على الأقل، وتأكد أن السقف يتحمل البرجولات وأحواض الزرع والخزانات."],
+  stairs: ["Keep risers 16–18 cm and treads at least 28 cm, light every step, and fix a 90 cm handrail on any open side.", "اجعل القائمة ١٦–١٨ سم والنائمة ٢٨ سم على الأقل، أضئ كل درجة، وركّب درابزين بارتفاع ٩٠ سم على أي جانب مفتوح."],
+  elevator: ["Agree the pit depth, shaft size and power supply with the elevator company before plastering, and keep a maintenance contract.", "اتفق مع شركة المصاعد على عمق البئر ومقاس الفتحة والكهرباء قبل المحارة، واعمل عقد صيانة."],
+  laundry: ["Give the washer its own socket and a floor drain, vent the dryer outside, and use wet-room tiles and waterproofing.", "خصص للغسالة بريزة وصفاية أرضية، اعمل تهوية للمجفف للخارج، واستخدم سيراميك وعزلًا مثل الحمام."],
+  maid: ["Keep it ventilated with a window, give it its own light and AC point, and place it near the kitchen or service entrance.", "اجعلها جيدة التهوية بشباك، بإضاءة ومخرج تكييف خاص، وبالقرب من المطبخ أو مدخل الخدمة."],
+  dressing: ["Plan hanging at 1.0 m (shirts) and 1.6 m (long), drawers below 1.2 m, and bright even light with a full-length mirror.", "خطط لتعليق على ارتفاع ١٫٠ م (قمصان) و١٫٦ م (طويل)، وأدراج تحت ١٫٢ م، وإضاءة قوية متساوية ومرآة طولية."],
+  storage: ["Add ventilation and a light on a door switch; adjustable steel shelving uses the height best.", "أضف تهوية وإضاءة بمفتاح عند الباب؛ الأرفف المعدنية القابلة للتعديل تستغل الارتفاع أفضل."],
 };
 
 export function spaceRules(msg: string, hasImage: boolean, room: Room | undefined, lang: Lang): RuleAnswer {

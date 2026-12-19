@@ -1,11 +1,20 @@
 import { useMemo, useRef, useState, type MouseEvent } from "react";
-import { Bath, BedDouble, Box, Camera, ChefHat, Copy, DoorOpen, Footprints, ImageUp, Plus, Ruler, Sofa, Sun, Trash2, Undo2, UtensilsCrossed, X, type LucideIcon } from "lucide-react";
+import { ArrowUpDown, Bath, BedDouble, BedSingle, Box, Camera, ChefHat, Copy, DoorOpen, Footprints, ImageUp, Package, Plus, Ruler, Shirt, Sofa, Sun, Sunset, Trash2, Trees, Undo2, UtensilsCrossed, WashingMachine, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ProLinks } from "@/components/nook/pro-links";
+import { SampleHomes } from "@/components/nook/sample-homes";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Room3D, type Room3DApi } from "@/components/nook/room-3d";
 import { FurniturePanel } from "@/components/nook/furniture-panel";
 import { FinishPanel } from "@/components/nook/finish-panel";
+import { ItemInspector } from "@/components/nook/item-inspector";
+import { CatalogSheet } from "@/components/nook/catalog-sheet";
+import { DesignOptions, HomeViews, UnitStart } from "@/components/nook/design-options";
+import { LEVELS, floorName, levelLabel } from "@/lib/nook-units";
+import { PROVIDERS } from "@/lib/nook-brands";
+import type { CatProduct } from "@/lib/nook-products";
+import { toast } from "sonner";
 import { providersFor, type Pick as FinishPick, type Surface } from "@/lib/nook-brands";
 import { HomePlan } from "@/components/nook/home-plan";
 import { HomeWalk } from "@/components/nook/home-walk";
@@ -14,9 +23,10 @@ import { AiDock, type DockPrompt } from "@/components/nook/ai-dock";
 import { useConfirm } from "@/hooks/use-confirm";
 import type { Room } from "@/lib/nook-data";
 import { uid, useLang, useNook, useT } from "@/lib/nook-store";
-import { ROOM_TYPES, catalogForAiRoom, catalogItem, clampItem, defaultItems, pick, roomTypeLabel, type PlacedItem, type RoomType } from "@/lib/nook-catalog";
+import { ROOM_TYPES, catalogForAiRoom, catalogItem, clampItem, defaultItems, newItemId, pick, roomTypeLabel, snapToWall, type PlacedItem, type RoomType } from "@/lib/nook-catalog";
 import { catalogForAi, dropItem, type DockActions } from "@/lib/nook-ai";
 import { useDock } from "@/lib/nook-dock";
+import { useUi } from "@/lib/nook-ui";
 import { spaceRules } from "@/lib/nook-guide";
 import { CONCEPTS } from "@/lib/nook-data";
 import { cn } from "@/lib/utils";
@@ -33,6 +43,7 @@ function Measurer({ onApply }: { onApply: (field: "width" | "length" | "height",
   const [segs, setSegs] = useState<Seg[]>([]);
   const [pending, setPending] = useState<Pt | null>(null);
   const [refLen, setRefLen] = useState("0.90");
+  const [aspect, setAspect] = useState(1);
   const fileRef = useRef<HTMLInputElement>(null);
   const [video, setVideo] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -72,7 +83,11 @@ function Measurer({ onApply }: { onApply: (field: "width" | "length" | "height",
 
   const click = (e: MouseEvent<HTMLDivElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
-    const p = { x: ((e.clientX - box.left) / box.width) * 1000, y: ((e.clientY - box.top) / box.height) * 1000 };
+    // One scale for both axes (1000 units = image width) so vertical and
+    // horizontal lines measure alike on non-square photos and plans.
+    const k = 1000 / (box.width || 1);
+    setAspect(box.height / (box.width || 1));
+    const p = { x: (e.clientX - box.left) * k, y: (e.clientY - box.top) * k };
     if (!pending) setPending(p);
     else { setSegs((s) => [...s, { a: pending, b: p }]); setPending(null); }
   };
@@ -121,8 +136,8 @@ function Measurer({ onApply }: { onApply: (field: "width" | "length" | "height",
             aria-label={t("space.surface")}
             dir="ltr"
           >
-            <img src={src} alt={t("space.imgAlt")} className="block w-full select-none" draggable={false} />
-            <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 size-full" aria-hidden="true">
+            <img src={src} alt={t("space.imgAlt")} className="block w-full select-none" draggable={false} onLoad={(e) => { const i = e.currentTarget; if (i.naturalWidth) setAspect(i.naturalHeight / i.naturalWidth); }} />
+            <svg viewBox={`0 0 1000 ${Math.round(1000 * aspect)}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 size-full" aria-hidden="true">
               {segs.map((s, i) => (
                 <line key={i} x1={s.a.x} y1={s.a.y} x2={s.b.x} y2={s.b.y} stroke={i === 0 ? "#c2410c" : "#0f766e"} strokeWidth="6" vectorEffect="non-scaling-stroke" strokeLinecap="round" />
               ))}
@@ -185,8 +200,8 @@ const TYPE_TX = {
   dimsW: ["width", "العرض"], dimsL: ["length", "الطول"], dimsH: ["height", "الارتفاع"],
 } as const;
 
-const TYPE_ICON: Record<RoomType, LucideIcon> = { living: Sofa, bedroom: BedDouble, kitchen: ChefHat, bathroom: Bath, dining: UtensilsCrossed, corridor: DoorOpen, balcony: Sun };
-const TYPE_SIZE: Record<RoomType, [number, number]> = { living: [4.2, 4.8], bedroom: [3.4, 3.8], kitchen: [2.8, 3.2], bathroom: [1.9, 2.4], dining: [3.2, 3.6], corridor: [1.2, 4], balcony: [1.4, 3] };
+const TYPE_ICON: Record<RoomType, LucideIcon> = { living: Sofa, bedroom: BedDouble, kitchen: ChefHat, bathroom: Bath, dining: UtensilsCrossed, corridor: DoorOpen, balcony: Sun, garden: Trees, roof: Sunset, stairs: Footprints, elevator: ArrowUpDown, laundry: WashingMachine, maid: BedSingle, dressing: Shirt, storage: Package };
+const TYPE_SIZE: Record<RoomType, [number, number]> = { living: [4.2, 4.8], bedroom: [3.4, 3.8], kitchen: [2.8, 3.2], bathroom: [1.9, 2.4], dining: [3.2, 3.6], corridor: [1.2, 4], balcony: [1.4, 3], garden: [6, 5], roof: [6, 5], stairs: [2.4, 4.8], elevator: [2.2, 2.4], laundry: [1.8, 2.2], maid: [2.6, 3], dressing: [2.2, 2.6], storage: [1.5, 2] };
 
 const PROMPTS: DockPrompt[] = [
   { label: ["Design this room", "صمّم هذه الغرفة"], text: ["Design a practical furniture layout for this room and place it.", "صمّم توزيع أثاث عملي لهذه الغرفة وضعه فيها."] },
@@ -243,7 +258,8 @@ export function SpaceStudio() {
     const [w, l] = size ?? TYPE_SIZE[type];
     update((d) => {
       const n = d.rooms.filter((r) => r.type === type).length + 1;
-      return { ...d, rooms: [...d.rooms, { id, name: name ?? `${roomTypeLabel(type, lang).split(" / ")[0]} ${n}`, type, width: w, length: l, height: 2.8, items: defaultItems(type, w, l) }] };
+      const level = active?.level;
+      return { ...d, rooms: [...d.rooms, { id, name: name ?? `${roomTypeLabel(type, lang).split(" / ")[0]} ${n}`, type, width: w, length: l, height: 2.8, items: defaultItems(type, w, l), ...(level ? { level } : {}) }] };
     });
     setActiveId(id);
     setSelected(null);
@@ -265,26 +281,54 @@ export function SpaceStudio() {
     if (activeId === r.id) setActiveId(rooms.find((x) => x.id !== r.id)?.id ?? "");
   };
 
-  const placeKind = (kind: string, x = 0, z = 0, brand?: string) => {
+  const placeKind = (kind: string, x = 0, z = 0, brand?: string, extra?: Partial<PlacedItem>) => {
     if (!active) return;
-    const p = dropItem(kind, x, z, active.width, active.length);
-    if (!p) return;
+    const base = dropItem(kind, x, z, active.width, active.length);
+    if (!base) return;
+    const p = extra ? snapToWall(clampItem({ ...base, ...extra }, active.width, active.length), active.width, active.length, 0.6) : base;
     setItems(active.id, [...active.items, brand ? { ...p, brand } : p]);
     setSelected(p.id);
   };
+  const isBrand = (m: string) => PROVIDERS.some((p) => p.id === m);
+  const addProduct = (p: CatProduct, color?: string) => {
+    if (!active) return;
+    placeKind(p.kind, 0, 0, isBrand(p.merchant) ? p.merchant : undefined, { ...(p.variant ? { variant: p.variant } : {}), ...(color ? { color } : {}), product: p.id });
+    useUi.getState().set({ catalog: null });
+    toast.success(pick(lang, ["Added to {r}", "أُضيف إلى {r}"]).replace("{r}", active.name));
+  };
+  const applyProduct = (itemId: string, p: CatProduct, color?: string) => {
+    if (!active) return;
+    setItems(active.id, active.items.map((it) => {
+      if (it.id !== itemId) return it;
+      const variantChanged = (p.variant ?? undefined) !== (it.variant ?? undefined) && !!p.variant;
+      return clampItem({ ...it, ...(p.variant ? { variant: p.variant } : {}), ...(variantChanged ? { size: undefined } : {}), color: color ?? it.color, product: p.id, brand: isBrand(p.merchant) ? p.merchant : it.brand }, active.width, active.length);
+    }));
+    useUi.getState().set({ catalog: null });
+    toast.success(pick(lang, ["Updated the selected item", "تم تحديث القطعة المحددة"]));
+  };
+  const applySurface = (p: CatProduct, hex: string) => {
+    if (!active || !p.surface) return;
+    setFinish([active.id], p.surface, { p: p.finishId ?? `custom:${p.id}`, c: hex });
+    useUi.getState().set({ catalog: null });
+    toast.success(pick(lang, ["Applied to {r}", "طُبّق على {r}"]).replace("{r}", active.name));
+  };
+  const selItem = active?.items.find((p) => p.id === selected);
+  const levels = [...new Set(rooms.map((r) => r.level ?? 0))].sort((a, b) => a - b);
 
   // Assistant: what it sees, and how its suggestions are applied (with undo).
   const dockContext = () => ({
     window: "rooms",
     room: active && {
       name: active.name, type: active.type, width: active.width, length: active.length, height: active.height,
-      items: active.items.map((p) => ({ kind: p.kind, fromLeft: +(p.x + active.width / 2).toFixed(2), fromBack: +(p.z + active.length / 2).toFixed(2), rot: p.rot })),
+      items: active.items.map((p) => ({ kind: p.kind, type: p.variant ?? null, sizeCm: p.size ? [Math.round(p.size.w * 100), Math.round(p.size.d * 100), Math.round(p.size.h * 100)] : null, color: p.color ?? null, product: p.product ?? null, fromLeft: +(p.x + active.width / 2).toFixed(2), fromBack: +(p.z + active.length / 2).toFixed(2), rot: p.rot })),
+      floor: active.level ?? 0,
       selected: active.items.find((p) => p.id === selected)?.kind ?? null,
       allowedItems: catalogForAiRoom(active.type),
       finishes: active.finish ?? null,
       brands: active.items.filter((p) => p.brand).map((p) => ({ kind: p.kind, brand: p.brand })),
     },
-    localProviders: Object.fromEntries((["paint", "floor", "wallTile", "furniture", "carpet", "kitchen", "sanitary", "appliance", "lighting"] as const).map((sec) => [sec, providersFor(sec).map((p) => p.name[0])])),
+    localProviders: Object.fromEntries((["paint", "floor", "wallTile", "furniture", "carpet", "kitchen", "sanitary", "appliance", "lighting", "outdoor", "stairs", "elevator"] as const).map((sec) => [sec, providersFor(sec).map((p) => p.name[0])])),
+    unitType: useNook.getState().unitType ?? null,
     otherRooms: rooms.filter((r) => r.id !== active?.id).map((r) => ({ name: r.name, type: r.type, width: r.width, length: r.length })),
     colours: { wall, floor, accent, concept: conceptId },
     catalog: catalogForAi(),
@@ -345,10 +389,16 @@ export function SpaceStudio() {
   return (
     <div className="grid gap-8 lg:grid-cols-[1fr_1.35fr]">
       <div className="space-y-5">
-        <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("space.rooms")}>
-          {rooms.map((r) => {
+        <UnitStart onApplied={(id) => { setActiveId(id); setSelected(null); }} />
+        <SampleHomes />
+        <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label={t("space.rooms")}>
+          {rooms.map((r, i) => {
             const Icon = TYPE_ICON[r.type];
+            const lv = r.level ?? 0;
+            const firstOfLevel = levels.length > 1 && rooms.findIndex((x) => (x.level ?? 0) === lv) === i;
             return (
+              <span key={r.id} className="contents">
+              {firstOfLevel && <span className="w-full pt-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase" role="presentation">{floorName(lv, rooms, lang)}</span>}
               <button
                 key={r.id}
                 role="tab"
@@ -361,6 +411,7 @@ export function SpaceStudio() {
               >
                 <Icon className="size-3.5" aria-hidden="true" /> {r.name}
               </button>
+              </span>
             );
           })}
           <button
@@ -407,6 +458,12 @@ export function SpaceStudio() {
                 <Input id={`room-${f}`} type="number" step="0.05" min="0.5" max="30" className="mt-1 tabular-nums" value={active[f]} onChange={(e) => setField(active.id, f, num(e.target.value))} />
               </div>
             ))}
+            <div>
+              <Label htmlFor="room-level">{pick(lang, ["Floor", "الدور"])}</Label>
+              <select id="room-level" className={selectCls} value={active.level ?? 0} onChange={(e) => setRoom(active.id, (r) => ({ ...r, level: Number(e.target.value) || undefined, px: undefined, pz: undefined }))}>
+                {LEVELS.map((_, i) => <option key={i} value={i}>{levelLabel(i, lang)}</option>)}
+              </select>
+            </div>
             <div className="flex items-end gap-1">
               <Button variant="ghost" size="icon" aria-label={pick(lang, TYPE_TX.dup)} title={pick(lang, TYPE_TX.dup)} onClick={() => duplicateRoom(active)}><Copy className="size-4" /></Button>
               <Button variant="ghost" size="icon" className="text-destructive" aria-label={t("space.remove")} title={t("space.remove")} onClick={() => removeRoom(active)}><Trash2 className="size-4" /></Button>
@@ -422,11 +479,12 @@ export function SpaceStudio() {
             <div><dt className="text-muted-foreground">{t("space.perimeter")}</dt><dd className="font-display text-xl tabular-nums">{(2 * (active.width + active.length)).toFixed(1)} {t("art.m")}</dd></div>
           </dl>
         )}
+        {active && <DesignOptions room={active} onRoom={(fn) => { setRoom(active.id, fn); setSelected(null); }} />}
         {active && <FinishPanel key={`fin-${active.id}`} room={active} rooms={rooms} onFinish={setFinish} />}
         {active && <FurniturePanel key={`fp-${active.id}`} room={active} selectedId={selected} onSelect={setSelected} onItems={(items) => setItems(active.id, items)} onAdd={(k, b) => placeKind(k, 0, 0, b)} />}
         <Measurer onApply={(f, m) => void applyMeasured(f, m)} />
       </div>
-      <div className="space-y-4 lg:sticky lg:top-20 lg:self-start">
+      <div className="order-first space-y-4 lg:sticky lg:top-20 lg:order-none lg:self-start">
         <div className="inline-flex rounded-full border bg-background p-1" role="group" aria-label={pick(lang, TYPE_TX.views)}>
           {([["room", Box, TYPE_TX.viewRoom], ["home", Footprints, TYPE_TX.viewHome]] as const).map(([v, Icon, label]) => (
             <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden", view === v ? "bg-primary text-primary-foreground" : "hover:bg-muted")}>
@@ -436,6 +494,7 @@ export function SpaceStudio() {
         </div>
         {view === "home" && (
           <>
+            <HomeViews />
             <HomeWalk placed={placed} doors={doors} wall={wall} floor={floor} accent={accent} floorStyle={answers?.dryFloor} startId={active?.id} onWhere={(x, z, yaw, rid) => { setWhere({ x, z, yaw }); if (rid && rid !== activeId) setActiveId(rid); }} />
             <HomePlan placed={placed} doors={doors} activeId={active?.id} onPick={(id) => { setActiveId(id); setSelected(null); }} onMove={moveRoom} onAuto={arrange} where={where} />
           </>
@@ -459,7 +518,20 @@ export function SpaceStudio() {
             apiRef={api}
           />
         )}
+        {view === "room" && active && selItem && (
+          <ItemInspector
+            key={`insp-${selItem.id}`}
+            room={active}
+            item={selItem}
+            onChange={(next) => setItems(active.id, active.items.map((p) => (p.id === next.id ? clampItem(next, active.width, active.length) : p)))}
+            onRemove={() => { setItems(active.id, active.items.filter((p) => p.id !== selItem.id)); setSelected(null); }}
+            onDuplicate={() => { const copy = clampItem({ ...selItem, id: newItemId(), x: selItem.x + 0.3, z: selItem.z + 0.3 }, active.width, active.length); setItems(active.id, [...active.items, copy]); setSelected(copy.id); }}
+            onClose={() => setSelected(null)}
+          />
+        )}
+        <CatalogSheet room={active} selected={selItem} onAdd={addProduct} onUse={applyProduct} onSurface={applySurface} />
       </div>
+      <ProLinks spot="rooms" className="lg:col-span-2" title={["Need someone to run the whole job?", "تحتاج من يدير التنفيذ كاملًا؟"]} />
       <AiDock
         section="space"
         title={TYPE_TX.window}

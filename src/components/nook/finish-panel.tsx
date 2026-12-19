@@ -1,6 +1,9 @@
 import { useRef, useState } from "react";
-import { AlertTriangle, Brush, ExternalLink, Grid2x2, ImagePlus, Layers, Loader2, RotateCcw, Trash2 } from "lucide-react";
+import { AlertTriangle, Brush, ExternalLink, Grid2x2, ImagePlus, Layers, Loader2, RotateCcw, Store, Trash2 } from "lucide-react";
+import { SurfaceThumb } from "@/components/nook/thumb";
+import { openCatalog } from "@/lib/nook-ui";
 import { Button } from "@/components/ui/button";
+import { ProLinks } from "@/components/nook/pro-links";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useConfirm } from "@/hooks/use-confirm";
@@ -85,6 +88,7 @@ export function FinishPanel({ room, rooms, onFinish }: Props) {
   const [surface, setSurface] = useState<Surface>("wall");
   const s = surfaces.includes(surface) ? surface : "wall";
   const [brand, setBrand] = useState<string>("");
+  const [allLines, setAllLines] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -96,7 +100,9 @@ export function FinishPanel({ room, rooms, onFinish }: Props) {
   const curTile = cur?.p.startsWith("mine:") ? tiles.find((t) => `mine:${t.id}` === cur.p) : undefined;
   const wet = room.type === "bathroom" || room.type === "kitchen";
   const brands = surfaceProviders(s);
-  const products = FINISHES.filter((f) => f.surface === s && (!brand || f.provider === brand));
+  const allProducts = FINISHES.filter((f) => f.surface === s && (!brand || f.provider === brand));
+  // Keep the chosen line visible even when the list is folded.
+  const products = allLines || allProducts.length <= 6 ? allProducts : [...allProducts.slice(0, 6), ...allProducts.slice(6).filter((f) => f.id === cur?.p)];
   const set = (p: Pick | undefined) => { setNote(null); onFinish([room.id], s, p); };
   const choose = (f: Finish) => set({ p: f.id, c: f.shades.some((x) => x.hex === cur?.c) ? cur!.c : f.shades[0].hex });
   const spread = (ids: string[]) => { onFinish(ids, s, cur); setNote(tx("applied", { n: ids.length })); };
@@ -165,6 +171,8 @@ export function FinishPanel({ room, rooms, onFinish }: Props) {
         ))}
       </div>
 
+      <ProLinks sections={s === "wall" ? ["paint"] : s === "floor" ? ["floor"] : ["wallTile"]} title={["Pros and shops for this surface", "محترفون ومتاجر لهذا السطح"]} />
+
       {/* What this surface has now */}
       <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-background p-3">
         <span className="size-10 shrink-0 rounded-md border shadow-inner" style={curTile ? { backgroundImage: `url(${curTile.src})`, backgroundSize: "cover" } : { background: cur?.c ?? (s === "wall" ? conceptWall : s === "floor" ? conceptFloor : "#eceae6") }} aria-hidden="true" />
@@ -190,7 +198,7 @@ export function FinishPanel({ room, rooms, onFinish }: Props) {
       {brand && <p className="text-xs text-muted-foreground">{pick(lang, provider(brand)!.note)}</p>}
 
       {/* Products */}
-      <ul className="grid gap-2 sm:grid-cols-2">
+      <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
         {products.map((f) => {
           const sel = cur?.p === f.id;
           const pv = provider(f.provider)!;
@@ -198,9 +206,7 @@ export function FinishPanel({ room, rooms, onFinish }: Props) {
             <li key={f.id}>
               <button type="button" aria-pressed={sel} onClick={() => choose(f)} className={cn(card, "w-full", sel && "border-primary bg-primary/5 ring-1 ring-primary")}>
                 <span className="flex items-center gap-2">
-                  <span className="flex -space-x-1 rtl:space-x-reverse" aria-hidden="true">
-                    {f.shades.slice(0, 4).map((x) => <span key={x.hex} className="size-4 rounded-full border border-background" style={{ background: x.hex }} />)}
-                  </span>
+                  <SurfaceThumb tex={f.tex} hex={sel && cur ? cur.c : f.shades[0].hex} alt="" px={64} className="size-10 shrink-0 border" />
                   <span className="text-xs font-medium text-primary">{pick(lang, pv.name)}</span>
                   {f.wet && <span className="ms-auto rounded-full bg-teal-500/10 px-1.5 py-0.5 text-[10px] text-teal-700 dark:text-teal-300">{tx("washable")}</span>}
                 </span>
@@ -214,6 +220,15 @@ export function FinishPanel({ room, rooms, onFinish }: Props) {
         })}
       </ul>
 
+      <div className="flex flex-wrap gap-2">
+        {allProducts.length > 6 && (
+          <Button size="sm" variant="outline" aria-expanded={allLines} onClick={() => setAllLines((v) => !v)}>
+            {allLines ? pick(lang, ["Show fewer", "عرض أقل"]) : pick(lang, ["Show all {n} ranges", "عرض كل التشكيلات ({n})"]).replace("{n}", String(allProducts.length))}
+          </Button>
+        )}
+        <Button size="sm" variant="secondary" onClick={() => openCatalog({ section: s === "wall" ? "paint" : s === "floor" ? "floor" : "wallTile" })}><Store className="size-4" /> {pick(lang, ["Browse with pictures", "تصفح بالصور"])}</Button>
+      </div>
+
       {/* Shades for the chosen product */}
       {curF && (
         <div>
@@ -223,8 +238,10 @@ export function FinishPanel({ room, rooms, onFinish }: Props) {
               const sel = cur?.c === x.hex;
               return (
                 <button key={x.hex} type="button" aria-pressed={sel} aria-label={pick(lang, x.name)} title={pick(lang, x.name)} onClick={() => set({ p: curF.id, c: x.hex })}
-                  className={cn("size-9 rounded-full border-2 shadow-sm transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden", sel ? "border-primary ring-2 ring-primary/40" : "border-background")}
-                  style={{ background: x.hex }} />
+                  className={cn("size-9 overflow-hidden rounded-full border-2 shadow-sm transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden", sel ? "border-primary ring-2 ring-primary/40" : "border-background")}
+                  style={{ background: x.hex }}>
+                  {curF.tex !== "paint" && <SurfaceThumb tex={curF.tex} hex={x.hex} alt="" px={48} className="size-full rounded-none" />}
+                </button>
               );
             })}
             {s === "wall" && (

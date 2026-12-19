@@ -7,7 +7,6 @@ import { askAssistant } from "@/lib/ai";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -17,7 +16,7 @@ import { contentKey, uid, useContent, useNook, useT } from "@/lib/nook-store";
 import { DEFAULT_CONTENT_AR } from "@/lib/nook-i18n";
 import { cn } from "@/lib/utils";
 
-export function AdminSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+export function AdminSiteEditor({ open = true }: { open?: boolean }) {
   const content = useContent();
   const lang = useNook((s) => s.lang);
   const t = useT();
@@ -67,13 +66,9 @@ export function AdminSheet({ open, onOpenChange }: { open: boolean; onOpenChange
   };
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
-        <SheetHeader>
-          <SheetTitle className="font-display text-2xl font-normal">{t("nav.editor")}</SheetTitle>
-          <SheetDescription>{t("admin.desc", { lang: t("admin.langName") })}</SheetDescription>
-        </SheetHeader>
-        <Tabs defaultValue="hero" className="px-4 pb-6">
+    <div>
+        <p className="mb-3 text-sm text-muted-foreground">{t("admin.desc", { lang: t("admin.langName") })}</p>
+        <Tabs defaultValue="hero">
           <TabsList className="h-auto w-full flex-wrap">
             <TabsTrigger value="hero">{t("admin.hero")}</TabsTrigger>
             <TabsTrigger value="faq">{t("admin.faq")}</TabsTrigger>
@@ -191,7 +186,6 @@ export function AdminSheet({ open, onOpenChange }: { open: boolean; onOpenChange
             ))}
           </TabsContent>
         </Tabs>
-      </SheetContent>
-    </Sheet>
+    </div>
   );
 }

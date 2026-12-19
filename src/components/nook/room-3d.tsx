@@ -378,7 +378,7 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
           role="application"
           aria-roledescription="3D room editor"
           aria-label={t("3d.label", { name: `${room.name} (${typeName})`, w: room.width, l: room.length, h: room.height })}
-          className={`relative h-[22rem] w-full cursor-grab touch-none overflow-hidden rounded-xl border bg-muted/40 outline-hidden select-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing sm:h-[28rem] ${dropping ? "ring-2 ring-primary" : ""}`}
+          className={`relative h-[var(--stage-h,26rem)] w-full cursor-grab touch-none overflow-hidden rounded-xl border bg-muted/40 outline-hidden select-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing ${dropping ? "ring-2 ring-primary" : ""}`}
           {...scope.bindings}
           onPointerDown={onDown}
           onPointerMove={onMove}

@@ -1,6 +1,9 @@
 import { useState } from "react";
-import { GripVertical, LayoutTemplate, RotateCw, Search, Trash2 } from "lucide-react";
+import { LayoutTemplate, RotateCw, Search, Store, Trash2 } from "lucide-react";
+import { ItemThumb } from "@/components/nook/thumb";
+import { openCatalog } from "@/lib/nook-ui";
 import { Button } from "@/components/ui/button";
+import { ProLinks } from "@/components/nook/pro-links";
 import { useConfirm } from "@/hooks/use-confirm";
 import type { Room } from "@/lib/nook-data";
 import { CATALOG, GROUPS, NOOK_KIND_MIME, catalogItem, clampItem, defaultItems, groupFor, normRot, pick, type ItemGroup, type PlacedItem } from "@/lib/nook-catalog";
@@ -12,7 +15,7 @@ import { PROVIDERS, provider, providersFor, sectionForItem, shopLink, type Secti
 /** Which local brands sell each catalogue group. */
 const GROUP_SECTIONS: Record<ItemGroup, Section[]> = {
   furniture: ["furniture"], decor: ["carpet", "lighting"], kitchen: ["kitchen", "appliance"],
-  bathroom: ["sanitary", "appliance"], appliance: ["appliance", "lighting"], mine: [],
+  bathroom: ["sanitary", "appliance"], appliance: ["appliance", "lighting"], outdoor: ["outdoor"], structure: ["stairs", "elevator"], mine: [],
 };
 
 const TX = {
@@ -79,7 +82,10 @@ export function FurniturePanel({ room, selectedId, onSelect, onItems, onAdd }: P
           <h3 id="furn-title" className="font-display text-xl">{tx("title")}</h3>
           <p className="mt-1 max-w-prose text-sm text-muted-foreground">{tx("hint")}</p>
         </div>
-        <Button size="sm" variant="outline" onClick={resetLayout}><LayoutTemplate className="size-4" /> {tx("layout")}</Button>
+        <div className="flex flex-wrap gap-1.5">
+          <Button size="sm" onClick={() => openCatalog({ section: GROUP_SECTIONS[group][0] ?? "furniture" })}><Store className="size-4" /> {pick(lang, ["Browse the catalogue", "تصفح الكتالوج"])}</Button>
+          <Button size="sm" variant="outline" onClick={resetLayout}><LayoutTemplate className="size-4" /> {tx("layout")}</Button>
+        </div>
       </div>
 
       <label className="relative block">
@@ -107,9 +113,10 @@ export function FurniturePanel({ room, selectedId, onSelect, onItems, onAdd }: P
           {brand && <p className="mt-1.5 text-xs text-muted-foreground">{pick(lang, provider(brand)!.note)} {tx("brandHint")}</p>}
         </div>
       )}
+      {GROUP_SECTIONS[group].length > 0 && <ProLinks sections={GROUP_SECTIONS[group]} title={["Shops and installers", "متاجر وفنيو تركيب"]} />}
       {group === "mine" && !qn ? <PhotoFurniture onAdd={onAdd} /> : (
-      <ul className="flex flex-wrap gap-2">
-        {shown.length === 0 && <li className="text-sm text-muted-foreground">{tx("noHit")}</li>}
+      <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4 xl:grid-cols-5">
+        {shown.length === 0 && <li className="col-span-full text-sm text-muted-foreground">{tx("noHit")}</li>}
         {shown.map((c) => (
           <li key={c.id}>
             <button
@@ -118,9 +125,10 @@ export function FurniturePanel({ room, selectedId, onSelect, onItems, onAdd }: P
               onDragStart={(e) => { const b = brandFor(c.id); e.dataTransfer.setData(NOOK_KIND_MIME, b ? `${c.id}@${b}` : c.id); e.dataTransfer.effectAllowed = "copy"; }}
               onClick={() => onAdd(c.id, brandFor(c.id))}
               aria-label={`${tx("add")} ${pick(lang, c.label)}`}
-              className="inline-flex cursor-grab items-center gap-1 rounded-md border bg-background px-2.5 py-1.5 text-sm hover:border-primary hover:bg-primary/5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden active:cursor-grabbing"
+              className="flex h-full w-full cursor-grab flex-col items-center gap-1 rounded-lg border bg-background p-1.5 text-center text-xs leading-tight hover:border-primary hover:bg-primary/5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden active:cursor-grabbing"
             >
-              <GripVertical className="size-3.5 text-muted-foreground" aria-hidden="true" /> {pick(lang, c.label)}
+              <ItemThumb spec={{ kind: c.id }} alt="" className="w-full" />
+              <span className="line-clamp-2">{pick(lang, c.label)}</span>
             </button>
           </li>
         ))}

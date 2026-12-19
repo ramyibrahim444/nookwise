@@ -184,3 +184,31 @@ export async function saveSiteContent(lang: "en" | "ar", content: unknown) {
     body: JSON.stringify({ lang, content, updated_at: new Date().toISOString() }),
   });
 }
+
+// ---------- services marketplace (shared records, protected by row-level security) ----------
+
+export type MarketKind = "cat" | "service" | "account" | "job" | "rating" | "request" | "offer" | "template"
+  | "notification" | "product" | "merchant" | "settings" | "contact";
+export interface MarketRow { id: string; kind: MarketKind; owner: string | null; party: string | null; data: unknown }
+
+export const listMarket = () => rest<MarketRow[]>("market_records?select=id,kind,owner,party,data&order=updated_at.desc&limit=5000");
+export const insertMarket = (r: MarketRow) =>
+  rest("market_records", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(r) });
+export const patchMarket = (r: MarketRow) =>
+  rest(`market_records?id=eq.${encodeURIComponent(r.id)}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ data: r.data, owner: r.owner, party: r.party }) });
+export const deleteMarket = (id: string) =>
+  rest(`market_records?id=eq.${encodeURIComponent(id)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+
+/** Offers per open request, counted by the database (providers can't read rival offers). */
+export const offerCounts = () => rest<{ request_id: string; n: number }[]>("rpc/market_offer_counts", { method: "POST", body: "{}" });
+
+/** Ask the Worker to send a notification by email, WhatsApp or SMS (it checks the sender and the record it is about). */
+export async function sendNotification(payload: unknown): Promise<Record<string, string> | null> {
+  const token = await validToken();
+  if (!token) return null;
+  const res = await fetch("/api/notify", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(payload) });
+  if (res.status === 409) throw new CloudError("not-yet");
+  if (!res.ok) return null;
+  const data = (await res.json().catch(() => null)) as { channels?: Record<string, string> } | null;
+  return data?.channels ?? null;
+}

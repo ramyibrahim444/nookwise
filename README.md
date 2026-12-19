@@ -20,13 +20,14 @@ site editor is open to everyone. With Supabase:
   waterproofing, ceilings, paint, windows, toilet type, heater, AC, countertop)
   must be answered (or the recommended set accepted) before materials appear.
   A semi-finished flat skips plastering, door-frame and plumbing first-fix materials.
-- Room types (living, bedroom, kitchen, bathroom, dining, corridor, balcony) each
+- Room types (living, bedroom, kitchen, bathroom, dining, corridor, balcony, garden,
+  roof terrace, stairs, elevator, laundry, maid's room, dressing room, storage) each
   get their own 3D look and a starter layout. Furniture, kitchen and bathroom parts
   and appliances can be added, moved and turned; plumbing points, sockets, mixers
   and countertop length in the plan follow what is placed.
 - A budget estimate (net area × 2026 per-m² planning range for the chosen level, plus
   10–15% contingency and a typical split by trade) shows after the questionnaire.
-- Material quantities are planning estimates; confirm with a contractor.
+- Material quantities are planning estimates; confirm with your finishing office or workers.
 
 ## Run locally
     npm install
@@ -87,6 +88,154 @@ suggestions and says so.
 - "Download PDF" opens the print dialog with only the plan; choose "Save as PDF".
 - Without Supabase, the site editor is open to every visitor and changes only
   that visitor's browser — set up Supabase before relying on it as an admin area.
+
+## Layout on phones, tablets and computers
+
+The site is split into tabs: Home, Design ideas, Rooms & 3D, Finishing plan,
+Services, plus Help, admin-made pages, Account and Admin. On phones and tablets
+the tabs sit in a bottom bar (with "More" for the rest); on computers they sit
+in the header. The layout is measured again whenever the window is resized or
+the phone is rotated: the 3D stage and walk-through heights, the bottom bar and
+the AI panel (full screen on phones) adjust at once. Each tab has its own
+address (for example `/#/services`), so the browser back button works.
+
+## Services marketplace
+
+- **Categories and services** (skilled workers, engineers & designers, design &
+  consultancy offices, finishing offices (مكاتب التشطيب), shops & suppliers) are
+  managed in **Admin → Services**: add,
+  rename (English and Arabic), reorder, switch off or delete them, and choose
+  which finishing-plan steps and room-studio sections show each service.
+- Those links appear where they are relevant: each plan step ("Hire for this
+  step"), each surface in Finishes (paint, floor, wall tiles), each furniture
+  group, Design ideas and the Rooms studio.
+- **Homeowner accounts**: name, contact, governorate, home type, size and state.
+  They request quotes (or "get quotes from the top 3"), accept quotes, track
+  requests and rate providers after the job.
+- **Provider accounts**: business name, type, core service, other services they
+  deliver or bundle, governorates served, address, pricing (per m², point, day,
+  visit, item, fixed or on quotation), payment methods, years, team size,
+  licence, WhatsApp, website, a gallery of up to 9 photos and priced bundles.
+  They receive requests, send quotes, start and complete jobs, rate customers
+  and reply publicly to reviews. A completeness meter shows what's missing.
+- **Ratings go both ways**: homeowners rate providers (overall plus quality,
+  punctuality, value, communication, tidiness) and providers rate homeowners
+  (clear requirements, payment, respect). Only parties of a completed job can
+  rate. Providers see a requester's rating before quoting.
+- **Admin** can verify, feature or suspend providers, hide or delete reviews,
+  delete members and requests, and remove or restore the sample listings.
+- **Demo data and test accounts** (Admin → Test accounts): demo providers,
+  homeowners, requests, quotes, messages and notifications so every screen has
+  something to try. Every demo account signs in with the password `Demo1234`
+  (emails like `fannan@demo.architectly.app`), or an admin uses **View as** to
+  see the portal as that account. Demo sessions stay on the device: nothing is
+  saved to the database or sent. Untick **Show demo data** before going live.
+- **Portal-only contact**: an account is needed to request quotes or book
+  visits. Phone numbers and emails are never shown to the other side; requests,
+  quotes, visits and messages stay on the portal. With Supabase, contact details
+  are kept in a private record only the member and admins can read.
+
+## Notifications (in the app, email, WhatsApp, SMS)
+
+- Every request, visit, quote, offer, message, status change and review creates
+  a notification (header bell). Members choose extra channels (email, WhatsApp,
+  SMS) and which kinds of update they want in **Account → Settings** (also asked
+  at sign-up). Providers get alerts for new open requests that match their
+  services and areas.
+- Admins switch channels on or off for everyone, edit the message templates
+  (English and Arabic) and see the outbox with each channel's status in
+  **Admin → Notifications**.
+- Without the keys below, email/WhatsApp/SMS are recorded as "simulated" and the
+  in-app notification still arrives. To really send them, add these in
+  Cloudflare → your Worker → Settings → Variables and Secrets, then redeploy:
+  - `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` (Supabase → Project Settings →
+    API; keep the service key as a **Secret**, never in the site's code).
+  - Email: `RESEND_API_KEY` and `NOTIFY_FROM` (for example
+    `Architectly <alerts@yourdomain.com>`; resend.com has a free monthly
+    allowance once your domain is verified).
+  - SMS and WhatsApp: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`,
+    `TWILIO_SMS_FROM`, `TWILIO_WHATSAPP_FROM` (twilio.com, pay per message).
+    WhatsApp messages that start a conversation must use templates approved by
+    Meta; Twilio's WhatsApp sandbox works for testing.
+  - Optional `SITE_URL` for the link in messages.
+- The Worker (`/api/notify`) only sends when the sender is signed in and shares
+  the job, offer, request or review with the recipient, and it re-checks the
+  recipient's own channel choices. `GET /api/notify` shows which channels are set up.
+- After updating, run `supabase/schema.sql` again in the Supabase SQL editor (it is
+  safe to re-run) to add notifications, private contact details, the product
+  catalogue and site settings.
+
+## Room design: catalogue, types, sizes, options and starting points
+
+- **Starting points**: Apartment, Penthouse, Villa, Twin house, Town house or
+  iVilla set the usual rooms and floors (garden, roof terrace, internal stairs,
+  elevator, maid's room, laundry, dressing room); everything stays editable.
+  Admins change the defaults in **Admin → Home & layout**. A new visitor starts
+  with two bedrooms, a kitchen and a bathroom.
+- **Floors**: rooms have a floor (ground, first, second, roof level). The plan
+  has floor tabs; the walk-through, guided tour and video climb between floors
+  through the stairs or elevator.
+- **Merchant catalogue** ("Browse the catalogue"): hundreds of products from
+  local merchants by section (furniture, kitchens, appliances, sanitaryware,
+  lighting, carpets, paint, floors, wall tiles, garden & outdoor, stairs,
+  elevators) with 3D pictures, colours, sizes and rough guide prices. Picking a
+  product updates the room, the walk-through and the video. Product names are
+  each merchant's typical ranges — confirm the exact model and price in the
+  showroom. Admins add merchants and products (with real photos), and hide any
+  built-in product, in **Admin → Catalogue**.
+- **Item details**: select an item to choose its type (for example electric
+  storage, instant or gas water heater; freestanding or built-in cooker;
+  floor-standing or wall-hung toilet with an in-wall cistern; exposed or
+  concealed mixers), a standard size or your own size, a colour and a brand.
+  The plan's quantities follow (gas points, concealed frames and mixer bodies).
+- **Design options and home views**: save several options per room, switch,
+  rename, copy or delete them, and save whole-home views that pick one option
+  per room. Reset item details, the layout, the finishes or the whole room.
+
+### Availability, site visits, open requests and offers
+
+- **Provider calendar** (Account → Calendar): working hours per weekday (Egyptian
+  default Saturday–Thursday 9:00–17:00, Friday off), site-visit length, gap
+  between visits, minimum notice, visit fee, automatic confirmation, how many
+  jobs the team can run on the same day, how far ahead to show availability,
+  time off and one-off extra hours. Accepted jobs and visits fill the calendar
+  automatically.
+- **Search by availability**: Services → "Available on" date and the
+  "Earliest available" sort; every card shows the provider's next free day.
+- **Site visits**: a provider's profile shows a month calendar with free time
+  slots; homeowners (or guests) book a visit, and the provider confirms,
+  suggests another time or declines.
+- **Open requests**: homeowners post a job once (a 5-step form with each
+  service's own scope questions, rooms and size, finishing level, who supplies
+  materials, place, dates and flexibility, budget, offer deadline, maximum
+  offers, verified-only) and receive offers from several providers.
+- **Find work** (providers): open requests filtered by their services, areas
+  and free dates. Contact details stay hidden until the homeowner hires.
+- **Quotations and offers**: itemised lines (labour, materials, other),
+  discount, VAT (not registered / add 14% / included), materials, start date,
+  working days, site visit first, payment schedule that must add up to 100%,
+  warranty, validity date, notes, exclusions and attached past work. Providers
+  can save quote templates and reuse them. Quotations open as a document that
+  can be saved as PDF.
+- **Compare and hire**: homeowners sort offers by price, rating or start date,
+  see "lowest price / best rated / earliest start" badges, switch to a table,
+  download the comparison as Excel, ask each provider questions, shortlist,
+  decline or hire. Hiring books the dates in the provider's calendar, shares
+  the homeowner's contact with that provider and declines the other offers.
+- **Admin** can edit each service's request questions (number, choice, text or
+  yes/no, required or not) and close or delete open requests.
+
+**Where the data lives.** Without Supabase, accounts and requests are kept in
+each visitor's browser (good for a demo; other visitors don't see them). With
+Supabase, run the updated `supabase/schema.sql` again (it is safe to re-run): it
+adds the `market_records` table with row-level security so that providers'
+profiles and reviews are public, a homeowner's contact details are visible only
+to providers they sent a request to or hired, direct requests are visible only
+to the two parties, open requests are visible to signed-in providers while they
+take offers, each offer is visible only to its provider and the homeowner (others
+see only the number of offers), offers are refused after the deadline, above the
+maximum, for services the provider doesn't list or from unverified providers on
+"verified only" requests, and members cannot verify or feature themselves.
 
 ## Local brands, finishes and prices
 

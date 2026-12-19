@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import { ChevronDown, FileSpreadsheet, Lightbulb, Lock, MessageSquare, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { ProLinks } from "@/components/nook/pro-links";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Progress } from "@/components/ui/progress";
@@ -25,7 +26,7 @@ import { cn } from "@/lib/utils";
 const mKey = (stepId: string, i: number) => `${stepId}:${i}`;
 
 const PLAN_PROMPTS: DockPrompt[] = [
-  { label: ["Explain this step", "اشرح هذه الخطوة"], text: ["Explain the open step for my apartment: what to check, common mistakes, and what to agree with the contractor.", "اشرح الخطوة المفتوحة لشقتي: ماذا أراجع، الأخطاء الشائعة، وماذا أتفق عليه مع المقاول."] },
+  { label: ["Explain this step", "اشرح هذه الخطوة"], text: ["Explain the open step for my apartment: what to check, common mistakes, and what to agree with the finishing office or workers.", "اشرح الخطوة المفتوحة لشقتي: ماذا أراجع، الأخطاء الشائعة، وماذا أتفق عليه مع مكتب التشطيب أو الصنايعي."] },
   { label: ["Check my materials", "راجع خاماتي"], text: ["Review the materials for the open step. Is anything missing or too much for my rooms and choices?", "راجع خامات الخطوة المفتوحة. هل ينقص شيء أو هناك زيادة حسب غرفي واختياراتي؟"] },
   { label: ["Fit my budget", "ناسب ميزانيتي"], text: ["Suggest finishing choices that keep my budget reasonable without hurting quality, and set them.", "اقترح اختيارات تشطيب تحافظ على ميزانية معقولة دون التأثير على الجودة، وطبّقها."] },
   { label: ["Is this a defect?", "هل هذا عيب؟"], text: ["Look at the attached site photo. Is there a defect, and how should it be fixed before the next step?", "انظر لصورة الموقع المرفقة. هل يوجد عيب، وكيف يُصلح قبل الخطوة التالية؟"] },
@@ -43,7 +44,7 @@ const PX = {
   choices: ["Choices", "الاختيارات"],
   question: ["Question", "السؤال"],
   answer: ["Answer", "الإجابة"],
-  est: ["Quantities are planning estimates from your measurements; confirm with your contractor before ordering.", "الكميات تقديرات تخطيطية من قياساتك؛ أكّدها مع المقاول قبل الطلب."],
+  est: ["Quantities are planning estimates from your measurements; confirm with your finishing office or workers before ordering.", "الكميات تقديرات تخطيطية من قياساتك؛ أكّدها مع مكتب التشطيب أو الصنايعي قبل الطلب."],
 } as const;
 
 export function PlanStudio({ onConsult }: { onConsult: (topic: string) => void }) {
@@ -199,8 +200,9 @@ export function PlanStudio({ onConsult }: { onConsult: (topic: string) => void }
                         {s.tips.map((tip) => <li key={tip[0]}>{pick(lang, tip)}</li>)}
                       </ul>
                     </div>
+                    <ProLinks step={s.id} title={["Hire for this step", "نفّذ هذه المرحلة مع محترف"]} />
                     <div className="flex flex-wrap gap-2">
-                      <Button variant="secondary" size="sm" onClick={() => { setOpen(s.id); useDock.getState().ask("plan", pick(lang, [`Explain "${s.title[0]}" for my apartment: what to check and what to watch out for.`, `اشرح "${s.title[1]}" لشقتي: ماذا أراجع وما الذي أنتبه له.`])); }}>
+                    <Button variant="secondary" size="sm" onClick={() => { setOpen(s.id); useDock.getState().ask("plan", pick(lang, [`Explain "${s.title[0]}" for my apartment: what to check and what to watch out for.`, `اشرح "${s.title[1]}" لشقتي: ماذا أراجع وما الذي أنتبه له.`])); }}>
                       {AI_LIVE ? <Sparkles className="size-4" /> : <MessageSquare className="size-4" />} {pick(lang, AI_LIVE ? ["Ask AI", "اسأل الذكاء الاصطناعي"] : ["Ask the guide", "اسأل المرشد"])}
                     </Button>
                     <Button variant="outline" size="sm" onClick={() => onConsult(title)}>

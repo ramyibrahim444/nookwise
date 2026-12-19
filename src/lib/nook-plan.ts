@@ -3,7 +3,7 @@
 // ceilings → paint prep → floors & tiles → windows & doors → final paint →
 // second-fix electrics → second-fix plumbing, kitchen & gas → handover).
 // Materials depend on the owner's answers to the choices questionnaire.
-import { catalogItem, isWet, pick, type Bi, type PlacedItem, type RoomType } from "@/lib/nook-catalog";
+import { isOutdoor, isWet, itemDims, pick, type Bi, type PlacedItem, type RoomType } from "@/lib/nook-catalog";
 
 export interface Answers {
   state: "bare" | "semi";
@@ -145,10 +145,15 @@ export interface Qty {
   sockets: number; lights: number; switches: number; spots: number; points: number; circuits: number; dataPoints: number;
   waterPoints: number; drainPoints: number; floorDrains: number; acPoints: number; showers: number; toilets: number;
   mixers: number; gasPoints: number; counterRun: number; one: number;
+  /** Garden and roof floors, roof area to waterproof, lawn, stairs and elevators. */
+  outdoorFloor: number; roofArea: number; lawnArea: number; stairTreads: number; handrail: number; elevators: number;
+  concealedFrames: number; concealedMixers: number;
 }
 
 // Doors (0.9 × 2.1 m ≈ 1.9 m²) and windows (≈1.5 m²) are deducted from wall areas.
-const SOCKETS: Record<RoomType, number> = { living: 6, bedroom: 4, kitchen: 6, bathroom: 1, dining: 3, corridor: 1, balcony: 1 };
+const SOCKETS: Record<RoomType, number> = { living: 6, bedroom: 4, kitchen: 6, bathroom: 1, dining: 3, corridor: 1, balcony: 1, garden: 2, roof: 3, stairs: 1, elevator: 1, laundry: 3, maid: 3, dressing: 2, storage: 1 };
+const TREADS: Record<string, number> = { straight: 16, l: 14, u: 14, spiral: 15 };
+const EXPOSED = new Set(["exposed", "curtain", "free", "jacuzzi"]);
 
 export function computeQty(rooms: PlanRoom[], a: Answers): Qty {
   const q: Qty = {
@@ -158,13 +163,49 @@ export function computeQty(rooms: PlanRoom[], a: Answers): Qty {
     sockets: 0, lights: 0, switches: 0, spots: 0, points: 0, circuits: 2, dataPoints: 0,
     waterPoints: 0, drainPoints: 0, floorDrains: 0, acPoints: 0, showers: 0, toilets: 0,
     mixers: 0, gasPoints: 0, counterRun: 0, one: 1,
+    outdoorFloor: 0, roofArea: 0, lawnArea: 0, stairTreads: 0, handrail: 0, elevators: 0, concealedFrames: 0, concealedMixers: 0,
   };
   let placedAc = 0;
   let wantAc = 0;
+  const countItems = (r: PlanRoom) => {
+    for (const it of r.items) {
+      const d = itemDims(it);
+      if (!d) continue;
+      if (it.kind === "ac") placedAc += 1;
+      else if (d.socket) q.sockets += 1;
+      q.waterPoints += d.water;
+      q.drainPoints += d.drain;
+      if (it.kind === "shower" || it.kind === "bathtub") {
+        q.showers += 1; q.mixers += 1;
+        // Unset type: showers default to a concealed mixer, baths to an exposed one.
+        if (it.variant ? !EXPOSED.has(it.variant) && it.variant !== "builtin" : it.kind === "shower") q.concealedMixers += 1;
+      }
+      if (it.kind === "vanity" || it.kind === "sinkUnit") { q.mixers += 1; if (d.v?.concealed) q.concealedMixers += 1; }
+      if (it.kind === "toilet") q.toilets += 1;
+      if ((it.kind === "toilet" || it.kind === "bidet") && (d.v?.concealed || (it.kind === "toilet" && !it.variant && a.toilet === "wall"))) q.concealedFrames += 1;
+      if (d.gas) q.gasPoints += 1;
+      else if (it.kind === "waterHeater" && !it.variant && a.heater === "gas") q.gasPoints += 1;
+      if (it.kind === "baseCabinets" || it.kind === "sinkUnit" || it.kind === "island") q.counterRun += d.w;
+      if (it.kind === "staircase") { q.stairTreads += TREADS[it.variant ?? "straight"] ?? 16; q.handrail += it.variant === "spiral" ? 4.5 : 5.5; }
+      if (it.kind === "elevator") q.elevators += 1;
+      if (it.kind === "lawn") q.lawnArea += d.w * d.d;
+    }
+  };
   for (const r of rooms) {
     const f = r.width * r.length;
     const per = 2 * (r.width + r.length);
     const wall = per * r.height;
+    if (isOutdoor(r.type)) {
+      // Garden and roof: outdoor floor (and roof waterproofing), lights and sockets; no ceiling, plaster or paint.
+      q.outdoorFloor += f;
+      if (r.type === "roof") q.roofArea += f;
+      q.sockets += SOCKETS[r.type];
+      q.lights += Math.max(2, Math.ceil(f / 12));
+      q.switches += 1;
+      q.floorDrains += 1;
+      countItems(r);
+      continue;
+    }
     q.floor += f; q.wall += wall; q.ceiling += f; q.perimeter += per;
     let tiled = 0;
     if (isWet(r.type)) {
@@ -178,7 +219,7 @@ export function computeQty(rooms: PlanRoom[], a: Answers): Qty {
       if (r.type === "living" || r.type === "bedroom" || r.type === "dining") q.accentWall += Math.max(r.width, r.length) * r.height;
     }
     // Openings aren't plastered or painted: a door shows on both sides, a window once.
-    const hasDoor = r.type !== "corridor" && r.type !== "balcony";
+    const hasDoor = r.type !== "corridor" && r.type !== "balcony" && r.type !== "stairs";
     const open = (hasDoor ? 1.9 + 1.5 : 0) + (r.type === "corridor" ? 1.9 * 2 : 0);
     q.openings += open;
     q.tileWall += tiled;
@@ -193,21 +234,10 @@ export function computeQty(rooms: PlanRoom[], a: Answers): Qty {
     if (a.ac === "all" && (r.type === "living" || r.type === "bedroom" || r.type === "dining")) wantAc += 1;
     if (a.ac === "living" && r.type === "living") wantAc += 1;
     q.sockets += SOCKETS[r.type];
-    for (const it of r.items) {
-      const c = catalogItem(it.kind);
-      if (!c) continue;
-      if (c.id === "ac") placedAc += 1;
-      else if (c.socket) q.sockets += 1;
-      q.waterPoints += c.water ?? 0;
-      q.drainPoints += c.drain ?? 0;
-      if (c.id === "shower" || c.id === "bathtub") { q.showers += 1; q.mixers += 1; }
-      if (c.id === "vanity" || c.id === "sinkUnit") q.mixers += 1;
-      if (c.id === "toilet") q.toilets += 1;
-      if (c.id === "cooker") q.gasPoints += 1;
-      if (c.id === "waterHeater" && a.heater === "gas") q.gasPoints += 1;
-      if (c.id === "baseCabinets" || c.id === "sinkUnit" || c.id === "island") q.counterRun += c.w;
-    }
+    countItems(r);
   }
+  // One elevator serves every floor (its shaft shows on each floor's plan).
+  q.elevators = Math.min(1, q.elevators);
   q.acPoints = a.ac === "none" ? placedAc : Math.max(wantAc, placedAc);
   q.drainPoints += q.floorDrains;
   q.points = q.sockets + q.lights + q.acPoints;
@@ -283,7 +313,7 @@ export const PLAN: Step[] = [
       ["Decide every change before work starts — redoing work is where budgets break.", "حدّد كل التعديلات قبل التنفيذ — إعادة العمل هي ما يكسر الميزانية."],
       ["Never economise on hidden works (plumbing, electrics, waterproofing); save on decorative items instead.", "لا توفّر في الأعمال المدفونة (سباكة، كهرباء، عزل)؛ وفّر في الكماليات."],
       ["Compare prices from more than one supplier and buy basic materials in one batch for better discounts.", "قارن الأسعار من أكثر من مورد واشترِ الخامات الأساسية دفعة واحدة لخصم أفضل."],
-      ["Send the same bill of quantities to every contractor and check what each price excludes (kitchen, sanitaryware, doors, supervision).", "أرسل نفس المقايسة لكل مقاول وراجع ما يستثنيه كل سعر (المطبخ، الأدوات الصحية، الأبواب، الإشراف)."],
+      ["Send the same bill of quantities to every finishing office and check what each price excludes (kitchen, sanitaryware, doors, supervision).", "أرسل نفس المقايسة لكل مكتب تشطيب وراجع ما يستثنيه كل سعر (المطبخ، الأدوات الصحية، الأبواب، الإشراف)."],
       ["Tie payments to inspected stages, never pay everything up front, and keep a 10–15% contingency.", "اربط الدفعات بمراحل مُستلمة، لا تدفع كل المبلغ مقدمًا، واحتفظ باحتياطي ١٠–١٥٪."],
       ["Measure the net floor area room by room — the contract area often includes walls and shared parts.", "قِس المساحة الصافية غرفة غرفة — مساحة العقد قد تشمل الحوائط وأجزاء مشتركة."],
     ],
@@ -357,8 +387,8 @@ export const PLAN: Step[] = [
       { id: "pprfit", item: ["PPR fittings (elbows, tees, valves)", "وصلات PPR (أكواع، مشتركات، محابس)"], basis: "waterPoints", rate: 4, unit: U.pc, note: ["≈4 per point", "≈٤ لكل مخرج"], buy: SHOP.plumb },
       { id: "upvc", item: ["UPVC drain pipe 2\"–4\"", "مواسير صرف UPVC ٢–٤ بوصة"], basis: "drainPoints", rate: 3, unit: U.m, note: ["≈3 m per drain point, with falls", "≈٣ م لكل نقطة صرف بميول"], buy: SHOP.plumb },
       { id: "fdrain", item: ["Floor drains (traps)", "بلاعات أرضية (جيت)"], basis: "floorDrains", rate: 1, unit: U.pc, note: ["One per wet room", "واحدة لكل مكان رطب"], buy: SHOP.plumb },
-      { id: "mixbody", item: ["Concealed shower mixer bodies", "أجسام خلاطات مدفونة"], basis: "showers", rate: 1, unit: U.pc, note: ["One per shower or bath", "واحد لكل شاور أو بانيو"], buy: SHOP.plumb },
-      { id: "frame", item: ["Wall-hung toilet frame + concealed cistern", "شاسيه قاعدة معلقة + صندوق طرد مدفون"], basis: "toilets", rate: 1, unit: U.set, note: ["Per toilet", "لكل قاعدة"], buy: SHOP.plumb, when: (a) => a.toilet === "wall" },
+      { id: "mixbody", item: ["Concealed (in-wall) mixer bodies", "أجسام خلاطات مدفونة"], basis: "concealedMixers", rate: 1, unit: U.pc, note: ["One per concealed shower, bath or basin mixer you chose", "واحد لكل خلاط مدفون اخترته (شاور، بانيو، حوض)"], buy: SHOP.plumb },
+      { id: "frame", item: ["Concealed frame + in-wall cistern (wall-hung or back-to-wall)", "شاسيه + صندوق طرد مدفون (معلقة أو ملاصقة)"], basis: "concealedFrames", rate: 1, unit: U.set, note: ["One per toilet or bidet with an in-wall cistern", "واحد لكل قاعدة أو بيديه بسيفون مدفون"], buy: SHOP.plumb },
       { id: "acdrain", item: ["AC drain pipe", "خرطوم صرف تكييف"], basis: "acPoints", rate: 4, unit: U.m, note: ["Separate from bathroom drains", "منفصل عن صرف الحمامات"], buy: SHOP.plumb },
     ],
   },
@@ -418,6 +448,8 @@ export const PLAN: Step[] = [
     materials: [
       { id: "bit", item: ["Bitumen membrane rolls", "لفائف بيتومين (أنسومات)"], basis: "wetUpstand", rate: 0.115, unit: U.roll, note: ["Floor + 30 cm upstand, 15% overlap", "الأرضية + ٣٠ سم على الحوائط، ١٥٪ تراكب"], buy: SHOP.water, when: (a) => a.waterproof !== "cement" },
       { id: "primer", item: ["Bitumen primer", "برايمر بيتوميني"], basis: "wetUpstand", rate: 0.3, unit: U.L, note: ["≈0.3 L/m²", "≈٠.٣ لتر/م²"], buy: SHOP.water, when: (a) => a.waterproof !== "cement" },
+      { id: "roofwp", item: ["Roof waterproofing membrane", "لفائف عزل الروف"], basis: "roofArea", rate: 0.115, unit: U.roll, note: ["Roof area + 15% overlap and upstands", "مساحة الروف + ١٥٪ تراكب ورفرف"], buy: SHOP.water },
+      { id: "roofins", item: ["Roof thermal insulation boards (XPS)", "ألواح عزل حراري للروف (XPS)"], basis: "roofArea", rate: 1.05, unit: U.m2, note: ["Under the screed and tiles", "أسفل الميول والبلاط"], buy: SHOP.water },
       { id: "cemwp", item: ["Cementitious waterproofing", "عزل أسمنتي"], basis: "wetUpstand", rate: 3, unit: U.kg, note: ["Two crossed coats ≈3 kg/m²", "وجهان متعامدان ≈٣ كغ/م²"], buy: SHOP.water, when: (a) => a.waterproof !== "bitumen" },
       { id: "protect", item: ["Cement for protective screed", "أسمنت لطبقة الحماية"], basis: "wetFloor", rate: 0.15, unit: U.bag, note: ["Thin screed over the membrane", "طبقة خفيفة فوق العزل"], buy: SHOP.build },
     ],
@@ -495,6 +527,9 @@ export const PLAN: Step[] = [
       { id: "fcem", item: ["Grey cement for floors", "أسمنت أسود للأرضيات"], basis: "tiledFloor", rate: 0.2, unit: U.bag, note: ["Estimate ≈0.2 bag/m² of tiled floor", "تقدير ≈٠.٢ شيكارة/م² من البلاط"], buy: SHOP.build },
       { id: "adh", item: ["Tile adhesive (walls)", "لاصق سيراميك (حوائط)"], basis: "tileWall", rate: 5, unit: U.kg, note: ["≈5 kg/m²", "≈٥ كغ/م²"], buy: SHOP.tile },
       { id: "white", item: ["White cement / grout", "أسمنت أبيض / روبة"], basis: "tiledFloor", rate: 0.3, unit: U.kg, note: ["For joints", "للعراميس"], buy: SHOP.build },
+      { id: "outtile", item: ["Outdoor anti-slip tiles or pavers", "بلاط خارجي مانع للانزلاق أو إنترلوك"], basis: "outdoorFloor", rate: 1.08, unit: U.m2, note: ["Garden and roof floors, +8% cuts", "أرضيات الحديقة والروف، +٨٪ هالك"], buy: SHOP.tile },
+      { id: "grass", item: ["Grass (natural rolls or artificial turf)", "نجيل (طبيعي أو صناعي)"], basis: "lawnArea", rate: 1.05, unit: U.m2, note: ["Lawn area you placed, +5%", "مساحة النجيل التي وضعتها +٥٪"], buy: ["Garden centre", "مشتل"] },
+      { id: "treads", item: ["Stair treads and risers (marble, granite or wood)", "درجات وقوائم السلم (رخام أو جرانيت أو خشب)"], basis: "stairTreads", rate: 1, unit: U.pc, note: ["From the staircase you placed", "حسب السلم الذي وضعته"], buy: ["Marble yard or stair workshop", "مصنع رخام أو ورشة سلالم"] },
       { id: "skirt", item: ["Skirting 8 cm", "وزرة ٨ سم"], basis: "dryPerimeter", rate: 1.1, unit: U.m, note: ["Room perimeters +10%", "محيط الغرف +١٠٪"], buy: SHOP.tile },
       { id: "cover", item: ["Floor protection (cardboard)", "كرتون لحماية الأرضيات"], basis: "floor", rate: 1.05, unit: U.m2, note: ["Until handover", "حتى التسليم"], buy: SHOP.diy },
     ],
@@ -590,7 +625,9 @@ export const PLAN: Step[] = [
       { id: "granite", item: ["Granite countertop", "رخامة جرانيت"], basis: "counterRun", rate: 1, unit: U.m, note: ["Length of base units you placed", "طول الوحدات السفلية المضافة"], buy: SHOP.stone, when: (a) => a.counter === "granite" },
       { id: "marblec", item: ["Marble countertop", "رخامة رخام"], basis: "counterRun", rate: 1, unit: U.m, note: ["Length of base units you placed", "طول الوحدات السفلية المضافة"], buy: SHOP.stone, when: (a) => a.counter === "marble" },
       { id: "quartz", item: ["Quartz countertop", "رخامة كوارتز"], basis: "counterRun", rate: 1, unit: U.m, note: ["Length of base units you placed", "طول الوحدات السفلية المضافة"], buy: SHOP.kitchen, when: (a) => a.counter === "quartz" },
-      { id: "gas", item: ["Gas connection points", "مخارج غاز"], basis: "gasPoints", rate: 1, unit: U.pc, note: ["Cooker + gas heater", "بوتاجاز + سخان غاز"], buy: SHOP.gas },
+      { id: "rail", item: ["Stair handrail (glass or metal)", "درابزين السلم (زجاج أو حديد)"], basis: "handrail", rate: 1, unit: U.m, note: ["Along the open side of each flight", "على الجانب المفتوح لكل قلبة"], buy: ["Ironwork or aluminium workshop", "ورشة حدادة أو ألوميتال"] },
+      { id: "lift", item: ["Home elevator — supply and install", "مصعد منزلي — توريد وتركيب"], basis: "elevators", rate: 1, unit: U.set, note: ["Price by quotation; ask about the maintenance contract", "السعر بعرض؛ اسأل عن عقد الصيانة"], buy: ["Elevator company", "شركة مصاعد"] },
+      { id: "gas", item: ["Gas connection points", "مخارج غاز"], basis: "gasPoints", rate: 1, unit: U.pc, note: ["Gas cooker or hob, gas heater, gas BBQ", "بوتاجاز أو مسطح غاز، سخان غاز، شواية غاز"], buy: SHOP.gas },
       { id: "sil", item: ["Sanitary silicone", "سيليكون صحي"], basis: "wetRooms", rate: 2, unit: U.tube, note: ["Around basins, trays and worktops", "حول الأحواض والشاور والرخامة"], buy: SHOP.plumb },
     ],
   },

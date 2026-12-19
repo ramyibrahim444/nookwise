@@ -1,10 +1,12 @@
 // Room types and the catalogue of furniture, kitchen and bathroom parts and
 // appliances a user can place in a room. Shapes are simple blocks in metres.
+import { EXTRA_ITEMS, ITEM_OPTIONS } from "@/lib/nook-items";
 
 export type Bi = readonly [string, string];
 export const pick = (lang: "en" | "ar", p: Bi) => p[lang === "ar" ? 1 : 0];
 
-export type RoomType = "living" | "bedroom" | "kitchen" | "bathroom" | "dining" | "corridor" | "balcony";
+export type RoomType = "living" | "bedroom" | "kitchen" | "bathroom" | "dining" | "corridor" | "balcony"
+  | "garden" | "roof" | "stairs" | "elevator" | "laundry" | "maid" | "dressing" | "storage";
 
 export const ROOM_TYPES: { id: RoomType; label: Bi }[] = [
   { id: "living", label: ["Living / reception", "معيشة / ريسبشن"] },
@@ -14,11 +16,22 @@ export const ROOM_TYPES: { id: RoomType; label: Bi }[] = [
   { id: "dining", label: ["Dining", "سفرة"] },
   { id: "corridor", label: ["Corridor / hall", "طرقة / ممر"] },
   { id: "balcony", label: ["Balcony", "بلكونة"] },
+  { id: "garden", label: ["Garden", "حديقة"] },
+  { id: "roof", label: ["Roof terrace", "روف / تراس علوي"] },
+  { id: "stairs", label: ["Internal stairs", "سلم داخلي"] },
+  { id: "elevator", label: ["Private elevator", "مصعد خاص"] },
+  { id: "laundry", label: ["Laundry", "غرفة غسيل"] },
+  { id: "maid", label: ["Maid's room", "غرفة خدمة"] },
+  { id: "dressing", label: ["Dressing room", "غرفة ملابس"] },
+  { id: "storage", label: ["Storage", "مخزن"] },
 ];
+
+/** Open-air spaces: no ceiling, low boundary walls. */
+export const isOutdoor = (t: RoomType) => t === "garden" || t === "roof";
 
 export const roomTypeLabel = (t: RoomType, lang: "en" | "ar") => pick(lang, ROOM_TYPES.find((r) => r.id === t)?.label ?? ["Room", "غرفة"]);
 
-export const isWet = (t: RoomType) => t === "bathroom" || t === "kitchen";
+export const isWet = (t: RoomType) => t === "bathroom" || t === "kitchen" || t === "laundry";
 
 /** Guess a type from an older room's name (used when upgrading saved data). */
 export function guessType(name: string): RoomType {
@@ -29,24 +42,46 @@ export function guessType(name: string): RoomType {
   if (/(dining|سفرة)/.test(s)) return "dining";
   if (/(hall|corridor|طرقة|ممر)/.test(s)) return "corridor";
   if (/(balcon|بلكون)/.test(s)) return "balcony";
+  if (/(garden|حديق)/.test(s)) return "garden";
+  if (/(roof|terrace|روف|تراس)/.test(s)) return "roof";
+  if (/(stair|سلم)/.test(s)) return "stairs";
+  if (/(elevator|lift|مصعد)/.test(s)) return "elevator";
+  if (/(laundry|غسيل)/.test(s)) return "laundry";
+  if (/(maid|خدمة|مربية)/.test(s)) return "maid";
+  if (/(dressing|ملابس)/.test(s)) return "dressing";
+  if (/(storage|store|مخزن)/.test(s)) return "storage";
   return "living";
 }
 
-export type ItemGroup = "furniture" | "decor" | "kitchen" | "bathroom" | "appliance" | "mine";
+export type ItemGroup = "furniture" | "decor" | "kitchen" | "bathroom" | "appliance" | "outdoor" | "structure" | "mine";
 
 export const GROUPS: { id: ItemGroup; label: Bi }[] = [
   { id: "furniture", label: ["Furniture", "أثاث"] },
   { id: "decor", label: ["Decor & lighting", "ديكور وإضاءة"] },
-  { id: "kitchen", label: ["Kitchen parts", "أجزاء المطبخ"] },
-  { id: "bathroom", label: ["Bathroom parts", "أجزاء الحمام"] },
+  { id: "kitchen", label: ["Kitchen", "المطبخ"] },
+  { id: "bathroom", label: ["Bathroom", "الحمام"] },
   { id: "appliance", label: ["Appliances", "أجهزة"] },
+  { id: "outdoor", label: ["Garden & outdoor", "الحديقة والخارج"] },
+  { id: "structure", label: ["Stairs & elevator", "السلم والمصعد"] },
   { id: "mine", label: ["From my photos", "من صوري"] },
 ];
 
-export type Tone = "accent" | "wood" | "white" | "steel" | "dark" | "glass" | "stone" | "green" | "fabric" | "walnut" | "brass" | "marble" | "linen" | "leather" | "light" | "mirror" | "art";
+export type Tone = "accent" | "wood" | "white" | "steel" | "dark" | "glass" | "stone" | "green" | "fabric" | "walnut" | "brass" | "marble" | "linen" | "leather" | "light" | "mirror" | "art" | "water" | "rattan";
 
 /** One block: [shape, width, height, depth, x, y, z, tone]. y is the block's centre. */
-export type Part = readonly ["box" | "cyl" | "ball", number, number, number, number, number, number, Tone];
+/** shape, w, h, d, x, y, z, tone, optional turn about the vertical axis (radians). */
+export type Part = readonly ["box" | "cyl" | "ball", number, number, number, number, number, number, Tone] | readonly ["box" | "cyl" | "ball", number, number, number, number, number, number, Tone, number];
+
+/** A standard size; dimensions are metres (w across, d deep, h the item's own height). */
+export interface StdSize { id: string; label: Bi; w: number; d: number; h: number }
+/** A type of the item (e.g. wall-hung toilet, gas heater) with its own shape and needs. */
+export interface Variant {
+  id: string; label: Bi; parts?: Part[]; w?: number; d?: number; sizes?: StdSize[];
+  water?: number; drain?: number; socket?: boolean; gas?: boolean;
+  /** Wall-hung toilet or bidet: needs a concealed frame. Concealed: mixer or cistern built into the wall. */
+  wallHung?: boolean; concealed?: boolean;
+}
+export interface Swatch { hex: string; name: Bi }
 
 export interface CatalogItem {
   id: string;
@@ -56,6 +91,11 @@ export interface CatalogItem {
   w: number;
   d: number;
   parts: Part[];
+  sizes?: StdSize[];
+  variants?: Variant[];
+  /** Colours offered for the item's main surface, and the tone a chosen colour replaces. */
+  colors?: Swatch[];
+  main?: Tone;
   /** Set for items made from the user's own photo: a life-size cut-out of the picture. */
   photo?: { src: string; h: number; wall: boolean };
   /** Plumbing/electrical needs that feed the plan's quantities. */
@@ -75,7 +115,7 @@ const KITCH: Bi = ["Kitchen workshop or showroom", "ورشة أو معرض مط�
 const SANI: Bi = ["Sanitaryware showroom", "معرض أدوات صحية"];
 const APPL: Bi = ["Appliance store", "معرض أجهزة منزلية"];
 
-export const CATALOG: CatalogItem[] = [
+const BASE_ITEMS: CatalogItem[] = [
   // Furniture
   { id: "sofa", group: "furniture", label: ["Sofa (3 seats)", "كنبة ٣ مقاعد"], w: 2.1, d: 0.9, buy: FURN,
     parts: [B(2.1, 0.2, 0.9, 0, 0.18, 0, "accent"), B(0.88, 0.16, 0.66, -0.45, 0.36, 0.08, "accent"), B(0.88, 0.16, 0.66, 0.45, 0.36, 0.08, "accent"), B(1.95, 0.45, 0.2, 0, 0.55, -0.34, "accent"), B(0.18, 0.62, 0.9, -0.96, 0.33, 0, "accent"), B(0.18, 0.62, 0.9, 0.96, 0.33, 0, "accent"), B(0.42, 0.35, 0.12, -0.5, 0.6, -0.18, "linen"), B(0.42, 0.35, 0.12, 0.5, 0.6, -0.18, "linen"), C(0.05, 0.08, -0.9, 0.04, 0.35, "brass"), C(0.05, 0.08, 0.9, 0.04, 0.35, "brass")] },
@@ -166,6 +206,8 @@ export const CATALOG: CatalogItem[] = [
     parts: [C(0.3, 0.03, 0, 0.015, 0, "dark"), C(0.03, 1.5, 0, 0.75, 0, "dark"), C(0.35, 0.3, 0, 1.55, 0, "linen"), ["ball", 0.12, 0.12, 0.12, 0, 1.5, 0, "light"]] },
 ];
 
+export const CATALOG: CatalogItem[] = [...BASE_ITEMS, ...EXTRA_ITEMS].map((c) => ({ ...c, ...(ITEM_OPTIONS[c.id] ?? {}) }));
+
 /** Drag-and-drop type for catalogue items dropped onto the 3D room. */
 export const NOOK_KIND_MIME = "application/x-nook-kind";
 
@@ -191,20 +233,63 @@ export const customCatalog = () => [...CUSTOM.values()];
 export const catalogItem = (id: string) => CATALOG.find((c) => c.id === id) ?? CUSTOM.get(id);
 
 /** rot is in degrees (any angle); 0 = back against the back wall, facing into the room. */
-export interface PlacedItem { id: string; kind: string; x: number; z: number; rot: number; /** Chosen provider (see nook-brands). */ brand?: string }
+export interface PlacedItem {
+  id: string; kind: string; x: number; z: number; rot: number;
+  /** Chosen provider (see nook-brands). */ brand?: string;
+  /** Chosen type, e.g. wall-hung toilet or gas heater. */ variant?: string;
+  /** Chosen size in metres; `std` names the standard size, unset means custom. */ size?: { w: number; d: number; h: number; std?: string };
+  /** Colour of the main surface (hex). */ color?: string;
+  /** Product picked from the merchant catalogue. */ product?: string;
+}
 
 /** Normalise an angle to 0..359. */
 export const normRot = (r: number) => ((Math.round(r) % 360) + 360) % 360;
 
+export const variantOf = (c: CatalogItem | undefined, id: string | undefined) => (c && id ? c.variants?.find((v) => v.id === id) : undefined);
+
+/** Height range of a set of parts. */
+export function partsSpan(parts: readonly Part[]) {
+  let lo = Infinity, hi = -Infinity;
+  for (const p of parts) { lo = Math.min(lo, p[5] - p[2] / 2); hi = Math.max(hi, p[5] + p[2] / 2); }
+  return Number.isFinite(lo) ? { lo: Math.max(0, lo), hi } : { lo: 0, hi: 0 };
+}
+
+export interface ItemDims {
+  c: CatalogItem; v?: Variant; parts: readonly Part[];
+  /** Effective size (metres) and the model's own size before scaling. */
+  w: number; d: number; h: number; baseW: number; baseD: number; baseH: number; lo: number;
+  water: number; drain: number; socket: boolean; gas: boolean; sizes: StdSize[];
+}
+
+/** The item as placed: its type's shape and needs, and the size the owner chose. */
+export function itemDims(p: Pick<PlacedItem, "kind" | "variant" | "size">): ItemDims | null {
+  const c = catalogItem(p.kind);
+  if (!c) return null;
+  // No chosen type means the first (default) type.
+  const v = variantOf(c, p.variant) ?? c.variants?.[0];
+  const parts = v?.parts ?? c.parts;
+  const baseW = v?.w ?? c.w, baseD = v?.d ?? c.d;
+  const span = c.photo ? { lo: 0, hi: c.photo.h } : partsSpan(parts);
+  const baseH = Math.max(0.01, span.hi - span.lo);
+  const ok = (n: unknown, d: number) => (typeof n === "number" && Number.isFinite(n) && n > 0.01 && n < 12 ? n : d);
+  return {
+    c, v, parts, baseW, baseD, baseH, lo: span.lo,
+    w: ok(p.size?.w, baseW), d: ok(p.size?.d, baseD), h: ok(p.size?.h, baseH),
+    water: v?.water ?? c.water ?? 0, drain: v?.drain ?? c.drain ?? 0, socket: v?.socket ?? !!c.socket, gas: v?.gas ?? !!c.gas,
+    sizes: v?.sizes ?? c.sizes ?? [],
+  };
+}
+
 /** Axis-aligned footprint after rotation (works for any angle). */
-export function footprint(c: CatalogItem, rot: number) {
+export function footprint(c: { w: number; d: number }, rot: number) {
   const a = (rot * Math.PI) / 180;
   const cs = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a));
   return { fw: c.w * cs + c.d * sn, fd: c.w * sn + c.d * cs };
 }
 
 /** Items that normally stand with their back to a wall; they snap and turn to face the room. */
-const WALL_ITEMS = new Set(["sofa", "tvUnit", "bedDouble", "bedSingle", "nightstand", "wardrobe", "desk", "bookshelf", "dresser", "console", "shoeCabinet", "curtains", "wallArt", "mirror", "towelRail", "spotLights", "baseCabinets", "wallCabinets", "sinkUnit", "cooker", "hood", "fridge", "dishwasher", "toilet", "vanity", "shower", "bathtub", "waterHeater", "washer", "ac", "tv"]);
+const WALL_ITEMS = new Set(["sofa", "tvUnit", "bedDouble", "bedSingle", "nightstand", "wardrobe", "desk", "bookshelf", "dresser", "console", "shoeCabinet", "curtains", "wallArt", "mirror", "towelRail", "spotLights", "baseCabinets", "wallCabinets", "sinkUnit", "cooker", "hood", "fridge", "dishwasher", "toilet", "vanity", "shower", "bathtub", "waterHeater", "washer", "ac", "tv",
+  "ovenTower", "freezer", "dryer", "bidet", "shelving", "outdoorSofa", "bbq", "planter", "hedge", "elevator", "microwave"]);
 export const isWallItem = (kind: string) => WALL_ITEMS.has(kind) || !!CUSTOM.get(kind)?.photo?.wall;
 
 /**
@@ -212,7 +297,7 @@ export const isWallItem = (kind: string) => WALL_ITEMS.has(kind) || !!CUSTOM.get
  * it flush against that wall. Returns the item unchanged when no wall is near.
  */
 export function snapToWall(p: PlacedItem, w: number, l: number, reach = 0.35): PlacedItem {
-  const c = catalogItem(p.kind);
+  const c = itemDims(p);
   if (!c || !isWallItem(p.kind)) return p;
   const { fw, fd } = footprint(c, p.rot);
   // Distance from the item's outer edge to each wall.
@@ -236,7 +321,7 @@ export function snapToWall(p: PlacedItem, w: number, l: number, reach = 0.35): P
 
 /** Keep an item inside the room's walls. */
 export function clampItem(p: PlacedItem, w: number, l: number): PlacedItem {
-  const c = catalogItem(p.kind);
+  const c = itemDims(p);
   if (!c) return p;
   const { fw, fd } = footprint(c, p.rot);
   const hx = Math.max(0, w / 2 - fw / 2);
@@ -245,7 +330,7 @@ export function clampItem(p: PlacedItem, w: number, l: number): PlacedItem {
 }
 
 /** Item that sits against a wall: rot 0 = back wall, 90 = left, 180 = front, 270 = right. */
-type Spec = readonly [kind: string, fx: number, fz: number, rot: number, dx?: number, dz?: number];
+type Spec = readonly [kind: string, fx: number, fz: number, rot: number, dx?: number, dz?: number, variant?: string];
 
 const LAYOUTS: Record<RoomType, Spec[]> = {
   living: [["rug", 0, -0.1, 0], ["sofa", 0, -1, 0], ["wallArt", 0, -1, 0], ["coffeeTable", 0, -0.15, 0], ["tvUnit", 0, 1, 180], ["tv", 0, 1, 180], ["armchair", -1, 0.6, 90], ["sideTable", -1, -1, 0, 0.1, 0.1], ["plant", 1, -1, 0], ["floorLamp", 1, 0.2, 0], ["pendant", 0, -0.15, 0], ["curtains", -1, 0, 90], ["ac", 1, 0, 270]],
@@ -255,6 +340,14 @@ const LAYOUTS: Record<RoomType, Spec[]> = {
   dining: [["rug", 0, 0, 0], ["diningTable", 0, 0, 0], ["chair", 0, 0, 0, -0.45, -0.65], ["chair", 0, 0, 0, 0.45, -0.65], ["chair", 0, 0, 180, -0.45, 0.65], ["chair", 0, 0, 180, 0.45, 0.65], ["pendant", 0, 0, 0], ["wallArt", 0, -1, 0], ["ac", -1, 0, 90]],
   corridor: [["console", -1, 0, 90], ["shoeCabinet", 1, 0.6, 270], ["spotLights", 0, 0, 90]],
   balcony: [["plant", 1, -1, 0], ["plant", -1, -1, 0], ["chair", 0, 0, 0], ["sideTable", 0, 0, 0, 0.5]],
+  garden: [["lawn", 0, 0.2, 0], ["pergola", -1, -1, 0], ["outdoorSofa", -1, -1, 0, 0.5, 0.1], ["tree", 1, 1, 0], ["planter", 1, -1, 0], ["gardenLights", -1, 1, 180], ["hedge", 0, 1, 180]],
+  roof: [["outdoorSofa", -1, -1, 0], ["outdoorDining", 0.3, 0.2, 0], ["umbrella", 0.3, 0.2, 0], ["planter", 1, -1, 0], ["waterTank", 1, 1, 0], ["waterHeater", -1, 1, 180, 0, 0, "solar"]],
+  stairs: [["staircase", -1, 0, 0], ["spotLights", 0.6, 0, 90], ["plant", 1, 1, 0], ["wallArt", 1, 0, 270]],
+  elevator: [["elevator", 0, -1, 0], ["plant", 1, 1, 0], ["console", -1, 0.5, 90]],
+  laundry: [["washer", -1, -1, 0], ["dryer", -1, -1, 0, 0.65], ["sinkUnit", 1, -1, 0], ["shelving", 1, 1, 180], ["waterHeater", -1, 0.4, 90]],
+  maid: [["bedSingle", -1, -1, 0], ["wardrobe", 1, -1, 0], ["nightstand", -1, -1, 0, 1.05], ["ac", 0, 1, 180]],
+  dressing: [["wardrobe", -1, -1, 0, 0, 0, "open"], ["wardrobe", 1, 0.3, 270, 0, 0, "open"], ["ottoman", 0, 0.2, 0], ["mirror", 0, 1, 180, 0, 0, "full"], ["pendant", 0, 0, 0]],
+  storage: [["shelving", -1, -1, 0], ["shelving", 1, -1, 0]],
 };
 
 let seq = 0;
@@ -263,26 +356,27 @@ const itemId = () => `i${Date.now().toString(36)}${(seq++).toString(36)}${Math.r
 /** Place one item at a spot defined by wall fractions (-1 = flush to back/left wall). */
 export const newItemId = () => itemId();
 
-export function placeAt(kind: string, fx: number, fz: number, rot: number, w: number, l: number, dx = 0, dz = 0): PlacedItem | null {
-  const c = catalogItem(kind);
+export function placeAt(kind: string, fx: number, fz: number, rot: number, w: number, l: number, dx = 0, dz = 0, variant?: string): PlacedItem | null {
+  const c = itemDims({ kind, variant });
   if (!c) return null;
   const { fw, fd } = footprint(c, rot);
   const x = fx * Math.max(0, w / 2 - fw / 2) + dx;
   const z = fz * Math.max(0, l / 2 - fd / 2) + dz;
-  return clampItem({ id: itemId(), kind, x, z, rot }, w, l);
+  return clampItem({ id: itemId(), kind, x, z, rot, ...(variant ? { variant } : {}) }, w, l);
 }
 
 export function defaultItems(type: RoomType, w: number, l: number): PlacedItem[] {
-  return LAYOUTS[type].map(([k, fx, fz, rot, dx, dz]) => placeAt(k, fx, fz, rot, w, l, dx, dz)).filter((p): p is PlacedItem => p !== null);
+  return (LAYOUTS[type] ?? []).map(([k, fx, fz, rot, dx, dz, v]) => placeAt(k, fx, fz, rot, w, l, dx, dz, v)).filter((p): p is PlacedItem => p !== null);
 }
 
 /** Item ids that suit a room type (used to steer AI layouts). */
 export function catalogForAiRoom(type: RoomType): string[] {
-  const groups: ItemGroup[] = type === "kitchen" ? ["kitchen", "appliance", "decor"] : type === "bathroom" ? ["bathroom", "appliance", "decor"] : ["furniture", "decor", "appliance"];
+  const groups: ItemGroup[] = type === "kitchen" ? ["kitchen", "appliance", "decor"] : type === "bathroom" || type === "laundry" ? ["bathroom", "appliance", "decor"]
+    : isOutdoor(type) ? ["outdoor", "decor"] : type === "stairs" || type === "elevator" ? ["structure", "decor", "furniture"] : ["furniture", "decor", "appliance"];
   return CATALOG.filter((c) => groups.includes(c.group)).map((c) => c.id);
 }
 
 /** Groups that make sense first for each room type. */
 export function groupFor(type: RoomType): ItemGroup {
-  return type === "kitchen" ? "kitchen" : type === "bathroom" ? "bathroom" : "furniture";
+  return type === "kitchen" ? "kitchen" : type === "bathroom" || type === "laundry" ? "bathroom" : isOutdoor(type) ? "outdoor" : type === "stairs" || type === "elevator" ? "structure" : "furniture";
 }

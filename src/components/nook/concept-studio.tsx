@@ -5,6 +5,7 @@ import { PLAN, answerLabel, QUESTIONS } from "@/lib/nook-plan";
 import { catalogItem, pick } from "@/lib/nook-catalog";
 import { Check, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ProLinks } from "@/components/nook/pro-links";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { CONCEPTS, FLOOR_SWATCHES, WALL_SWATCHES, guideReply } from "@/lib/nook-data";
@@ -165,6 +166,7 @@ export function ConceptStudio() {
         </form>
         <div className="sr-only">Current accent {accent}</div>
       </div>
+      <ProLinks spot="concept" className="lg:col-span-2" title={["Turn the concept into drawings", "حوّل الفكرة إلى رسومات تنفيذية"]} />
       <AiDock
         section="concept"
         title={["Concept", "التصميم"]}

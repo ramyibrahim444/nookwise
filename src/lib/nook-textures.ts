@@ -4,7 +4,7 @@
 // material colour tints them, so the user's colour choices still apply.
 import * as THREE from "three";
 
-export type TexKind = "planks" | "tiles" | "smallTiles" | "marble" | "wood" | "fabric" | "plaster" | "subway";
+export type TexKind = "planks" | "tiles" | "smallTiles" | "marble" | "wood" | "fabric" | "plaster" | "subway" | "grass" | "pavers" | "deck" | "terrazzo" | "concrete" | "hex";
 
 const cache = new Map<TexKind, THREE.DataTexture>();
 
@@ -74,6 +74,46 @@ function texel(kind: TexKind, u: number, v: number, n: number): [number, number,
       const b = 0.94 + fbm(u * 12, v * 12, 4) * 0.06;
       return [b, b, b];
     }
+    case "grass": {
+      const blade = hash(Math.floor(u * 256), Math.floor(v * 256));
+      const b = 0.62 + fbm(u * 10, v * 10, 4) * 0.3 + blade * 0.18;
+      return [b * 0.92, b, b * 0.85];
+    }
+    case "pavers": {
+      // Staggered 20 × 10 cm pavers with sand joints.
+      const ny = 6, row = Math.floor(v * ny), uu = (u + (row % 2) * 0.125) % 1;
+      const fu = uu * 4 - Math.floor(uu * 4), fv = v * ny - row;
+      if (fu < 0.03 || fv < 0.05) return [0.62, 0.6, 0.56];
+      const b = 0.82 + hash(Math.floor(uu * 4), row) * 0.12 + fbm(u * 14, v * 14, 3) * 0.08;
+      return [b, b * 0.98, b * 0.95];
+    }
+    case "deck": {
+      const rows = 8, row = Math.floor(v * rows), fv = v * rows - row;
+      const b = (0.8 + hash(row, 2) * 0.15 + fbm(u * 4, fv * 30 + row, 3) * 0.1) * (fv < 0.06 ? 0.5 : 1);
+      return [b, b * 0.96, b * 0.92];
+    }
+    case "terrazzo": {
+      const chip = hash(Math.floor(u * 90), Math.floor(v * 90));
+      const b = chip > 0.86 ? 0.7 + chip * 0.2 : 0.93 + fbm(u * 8, v * 8, 3) * 0.05;
+      const fu = (u * 2) % 1, fv = (v * 2) % 1;
+      if (fu < 0.004 || fv < 0.004) return [0.8, 0.8, 0.78];
+      return chip > 0.95 ? [b * 0.9, b * 0.85, b * 0.8] : [b, b, b];
+    }
+    case "concrete": {
+      const b = 0.86 + fbm(u * 5, v * 5, 5) * 0.12 - (hash(Math.floor(u * 200), Math.floor(v * 200)) > 0.985 ? 0.15 : 0);
+      return [b, b, b * 0.99];
+    }
+    case "hex": {
+      // Hexagon mosaic, 4 across.
+      const sx = u * 4, sy = v * 4 * 1.1547;
+      const r = Math.floor(sy), q = Math.floor(sx - (r % 2) * 0.5);
+      const cx = q + 0.5 + (r % 2) * 0.5, cy = r + 0.5;
+      const dx = Math.abs(sx - cx), dy = Math.abs(sy - cy);
+      const edge = Math.max(dx * 0.866 + dy * 0.5, dy) > 0.46;
+      if (edge) return [0.7, 0.69, 0.67];
+      const b = 0.88 + hash(q, r) * 0.1;
+      return [b, b, b];
+    }
   }
 }
 
@@ -108,4 +148,11 @@ export function texture(kind: TexKind): THREE.DataTexture {
 /** Real-world size (metres) one texture tile covers. */
 export const TEX_SIZE: Record<TexKind, number> = {
   planks: 1.2, wood: 0.8, tiles: 1.2, smallTiles: 0.6, subway: 0.6, marble: 1.6, fabric: 0.4, plaster: 2,
+  grass: 1.5, pavers: 0.8, deck: 1.2, terrazzo: 1.2, concrete: 2, hex: 0.4,
 };
+
+/** Colour factor (0..1 per channel) of a surface at u, v — used to draw catalogue swatches. */
+export function swatchTexel(kind: TexKind | "paint", u: number, v: number, x: number, y: number): [number, number, number] {
+  if (kind === "paint") { const p = 0.96 + fbm(x / 9, y / 9, 3) * 0.05; return [p, p, p]; }
+  return texel(kind, u, v, hash(x, y));
+}

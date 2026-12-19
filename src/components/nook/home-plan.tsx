@@ -6,6 +6,8 @@ import { pick } from "@/lib/nook-catalog";
 import { useLang } from "@/lib/nook-store";
 import { snapRoom, type Door, type PlacedRoom } from "@/lib/nook-home";
 import type { Room } from "@/lib/nook-data";
+import { floorName } from "@/lib/nook-units";
+import { cn } from "@/lib/utils";
 
 const TX = {
   title: ["Home plan", "مخطط الشقة"],
@@ -16,7 +18,10 @@ const TX = {
   label: ["Home plan. {n} rooms.", "مخطط الشقة. {n} غرف."],
 } as const;
 
-const FILL: Record<string, string> = { living: "#f3e6d3", bedroom: "#e4e8f1", kitchen: "#e6efe3", bathroom: "#ddeef0", dining: "#f2e3dd", corridor: "#eeeae4", balcony: "#e8f0dc" };
+const FILL: Record<string, string> = {
+  living: "#f3e6d3", bedroom: "#e4e8f1", kitchen: "#e6efe3", bathroom: "#ddeef0", dining: "#f2e3dd", corridor: "#eeeae4", balcony: "#e8f0dc",
+  garden: "#cfe5bf", roof: "#ece3cf", stairs: "#e6e0d6", elevator: "#dcdcdc", laundry: "#dde8ee", maid: "#e9e4f0", dressing: "#f0e6ea", storage: "#e7e4de",
+};
 
 interface Props {
   placed: PlacedRoom[];
@@ -34,9 +39,15 @@ export function HomePlan({ placed, doors, activeId, onPick, onMove, onAuto, wher
   const tx = (k: keyof typeof TX, n?: number) => pick(lang, TX[k]).replace("{n}", String(n ?? ""));
   const svgRef = useRef<SVGSVGElement>(null);
   const [live, setLive] = useState<{ id: string; px: number; pz: number } | null>(null);
+  const levels = [...new Set(placed.map((p) => p.level))].sort((a, b) => a - b);
+  const activeLevel = placed.find((p) => p.room.id === activeId)?.level;
+  const [floorPick, setFloorPick] = useState<number | null>(null);
+  const floor = floorPick !== null && levels.includes(floorPick) ? floorPick : activeLevel ?? levels[0] ?? 0;
   const drag = useRef<{ id: string; sx: number; sz: number; ox: number; oz: number; moved: boolean } | null>(null);
 
-  const shown = placed.map((p) => (live && p.room.id === live.id ? { ...p, x0: live.px, z0: live.pz, x1: live.px + p.room.width, z1: live.pz + p.room.length } : p));
+  const onFloor = placed.filter((p) => p.level === floor);
+  const shown = onFloor.map((p) => (live && p.room.id === live.id ? { ...p, x0: live.px, z0: live.pz, x1: live.px + p.room.width, z1: live.pz + p.room.length } : p));
+  const floorDoors = doors.filter((d) => onFloor.some((p) => p.room.id === d.a));
   const xs = shown.flatMap((p) => [p.x0, p.x1]), zs = shown.flatMap((p) => [p.z0, p.z1]);
   const minX = Math.min(0, ...xs) - 1, minZ = Math.min(0, ...zs) - 1;
   const vw = Math.max(6, Math.max(...xs, 0) - minX + 1), vh = Math.max(4, Math.max(...zs, 0) - minZ + 1);
@@ -48,7 +59,7 @@ export function HomePlan({ placed, doors, activeId, onPick, onMove, onAuto, wher
     const p = new DOMPoint(cx, cy).matrixTransform(m.inverse());
     return { x: p.x, z: p.y };
   };
-  const others = (id: string) => placed.filter((p) => p.room.id !== id);
+  const others = (id: string) => onFloor.filter((p) => p.room.id !== id);
 
   const down = (e: ReactPointerEvent<SVGGElement>, p: PlacedRoom) => {
     const pt = toPlan(e.clientX, e.clientY);
@@ -87,12 +98,22 @@ export function HomePlan({ placed, doors, activeId, onPick, onMove, onAuto, wher
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="font-display text-lg">{tx("title")}</h3>
-          <p className="text-xs text-muted-foreground">{tx("doors", doors.length)}</p>
+          <p className="text-xs text-muted-foreground">{tx("doors", floorDoors.length)}</p>
         </div>
+        {levels.length > 1 && (
+          <div className="inline-flex flex-wrap rounded-full border p-0.5" role="group" aria-label={pick(lang, ["Floors", "الأدوار"])}>
+            {levels.map((L) => (
+              <button key={L} type="button" aria-pressed={floor === L} onClick={() => setFloorPick(L)}
+                className={cn("rounded-full px-2.5 py-1 text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden", floor === L ? "bg-primary text-primary-foreground" : "hover:bg-muted")}>
+                {floorName(L, placed.map((p) => p.room), lang)}
+              </button>
+            ))}
+          </div>
+        )}
         <Button size="sm" variant="outline" onClick={onAuto}><LayoutGrid className="size-4" /> {tx("auto")}</Button>
       </div>
       <div tabIndex={0} className="rounded-lg outline-hidden focus-visible:ring-2 focus-visible:ring-ring" {...scope.bindings} dir="ltr">
-        <svg ref={svgRef} viewBox={`${minX} ${minZ} ${vw} ${vh}`} className="nk-blueprint block max-h-80 w-full touch-none rounded-lg" role="img" aria-label={tx("label", placed.length)}>
+        <svg ref={svgRef} viewBox={`${minX} ${minZ} ${vw} ${vh}`} className="nk-blueprint block max-h-80 w-full touch-none rounded-lg" role="img" aria-label={tx("label", onFloor.length)}>
           <defs>
             <pattern id="plan-grid" width="1" height="1" patternUnits="userSpaceOnUse">
               <path d="M1 0H0V1" fill="none" stroke="currentColor" strokeOpacity="0.12" strokeWidth="0.02" />
@@ -116,7 +137,7 @@ export function HomePlan({ placed, doors, activeId, onPick, onMove, onAuto, wher
               </g>
             );
           })}
-          {doors.map((d, i) => (
+          {floorDoors.map((d, i) => (
             <g key={i} pointerEvents="none">
               {d.along === "x" ? (
                 <>
@@ -131,7 +152,7 @@ export function HomePlan({ placed, doors, activeId, onPick, onMove, onAuto, wher
               )}
             </g>
           ))}
-          {where && (
+          {where && floor === (activeLevel ?? floor) && (
             <g transform={`translate(${where.x} ${where.z}) rotate(${(-where.yaw * 180) / Math.PI})`} pointerEvents="none">
               <path d="M0 -0.55 L0.32 0.1 L-0.32 0.1 Z" fill="#c2410c" fillOpacity="0.35" />
               <circle r="0.16" fill="#c2410c" stroke="#fff" strokeWidth="0.05"><title>{tx("you")}</title></circle>

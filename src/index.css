@@ -334,3 +334,8 @@ html[lang="ar"] .tracking-tight { letter-spacing: 0; }
   [data-print-target] { position: absolute; inset: 0 auto auto 0; width: 100%; border: 0; }
   header { display: none; }
 }
+
+/* Tab change */
+@keyframes nk-fade { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
+.nk-fade { animation: nk-fade .28s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .nk-fade { animation: none; } }

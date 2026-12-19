@@ -1,15 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Outlet } from "react-router-dom";
-import { Languages, Menu, PencilRuler, UserRound, X } from "lucide-react";
+import { Box, Briefcase, CircleHelp, ClipboardList, Ellipsis, FileText, Home, Languages, Palette, ShieldCheck, UserRound, type LucideIcon } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
-import { AdminSheet } from "@/components/nook/admin-sheet";
-import { AccountDialog } from "@/components/nook/account-dialog";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { saveAccount, stopSimulation, useMarket, useMe } from "@/lib/market-store";
+import { NotificationBell } from "@/components/nook/notifications";
+import { attentionFor } from "@/lib/market-attention";
+import { busyFromJobs } from "@/lib/market-schedule";
+import { pick } from "@/lib/nook-catalog";
 import { useContent, useNook, useT } from "@/lib/nook-store";
-import { scrollToId, useUi } from "@/lib/nook-ui";
+import { goView, useUi, type View } from "@/lib/nook-ui";
+import { useShellAuth } from "@/lib/shell-auth";
+import { startViewport, useViewport } from "@/lib/viewport";
 import { cn } from "@/lib/utils";
-import { cloudEnabled, useAuth } from "@/lib/cloud";
-import { useCloudSync } from "@/lib/cloud-sync";
 
 function Logo() {
   return (
@@ -21,92 +25,164 @@ function Logo() {
   );
 }
 
+interface Tab { id: View; label: [string, string]; short: [string, string]; icon: LucideIcon }
+const TABS: Tab[] = [
+  { id: "home", label: ["Home", "الرئيسية"], short: ["Home", "الرئيسية"], icon: Home },
+  { id: "design", label: ["Design ideas", "أفكار التصميم"], short: ["Design", "التصميم"], icon: Palette },
+  { id: "rooms", label: ["Rooms & 3D", "الغرف وثلاثي الأبعاد"], short: ["Rooms", "الغرف"], icon: Box },
+  { id: "plan", label: ["Finishing plan", "خطة التشطيب"], short: ["Plan", "الخطة"], icon: ClipboardList },
+  { id: "services", label: ["Services", "الخدمات"], short: ["Services", "الخدمات"], icon: Briefcase },
+];
+
 export function AppShell() {
   const pages = useContent().pages;
   const lang = useNook((s) => s.lang);
   const update = useNook((s) => s.update);
+  const nookProfile = useNook((s) => s.profile);
   const t = useT();
+  const { canEdit } = useShellAuth();
+  const view = useUi((s) => s.view);
+  const vp = useViewport();
+  const me = useMe();
+  const jobs = useMarket((s) => s.jobs);
+  const ratings = useMarket((s) => s.ratings);
+  const requests = useMarket((s) => s.requests);
+  const offers = useMarket((s) => s.offers);
+  const accounts = useMarket((s) => s.accounts);
+  const services = useMarket((s) => s.services);
+  const counts = useMarket((s) => s.counts);
+  const simulating = useMarket((s) => s.simulating);
+  const navHidden = useMarket((s) => s.settings.navHidden);
+  const [more, setMore] = useState(false);
+  const tabs = TABS.filter((x) => !navHidden.includes(x.id));
 
+  useEffect(() => { startViewport(); }, []);
   useEffect(() => {
     const el = document.documentElement;
     el.lang = lang;
     el.dir = lang === "ar" ? "rtl" : "ltr";
     document.title = lang === "ar" ? "اركيتكتلي — تشطيب شقتك خطوة بخطوة" : "Architectly — finish your apartment step by step";
   }, [lang]);
-  const profile = useNook((s) => s.profile);
-  const adminOpen = useUi((s) => s.adminOpen);
-  const setUi = useUi((s) => s.set);
-  const [menu, setMenu] = useState(false);
-  useCloudSync();
-  const cloudProfile = useAuth((s) => s.profile);
-  const signedIn = useAuth((s) => !!s.session);
-  const canEdit = !cloudEnabled || !!cloudProfile?.isAdmin;
-  const accountName = cloudEnabled ? (signedIn ? cloudProfile?.name ?? "" : "") : profile?.name ?? "";
+  // Keep the planner's contact details in step with the signed-in account.
+  useEffect(() => {
+    if (me && (nookProfile?.name !== me.name || nookProfile?.email !== me.email)) update((d) => ({ ...d, profile: { name: me.name, email: me.email } }));
+  }, [me, nookProfile, update]);
 
-  const nav = [
-    { id: "benefits", label: t("nav.benefits") },
-    { id: "how", label: t("nav.how") },
-    { id: "studio", label: t("nav.studio") },
-    { id: "faq", label: t("nav.faq") },
-    ...pages.filter((p) => p.visible).map((p) => ({ id: `page-${p.id}`, label: p.title || t("nav.page") })),
+  // Things waiting for this account (requests, visits, offers, quotes, ratings).
+  const pending = useMemo(() => (me ? attentionFor(me, { accounts, jobs, ratings, requests, offers, services }, counts).filter((a) => a.tone === "action").length : 0), [me, accounts, jobs, ratings, requests, offers, services, counts]);
+  // Providers publish their busy days and visit times (no customer details) so others see true availability.
+  useEffect(() => {
+    if (!me?.provider) return;
+    const busy = busyFromJobs(me, jobs);
+    if (JSON.stringify(busy) !== JSON.stringify(me.provider.busy ?? [])) saveAccount(me.id, (a) => (a.provider ? { ...a, provider: { ...a.provider, busy } } : a));
+  }, [me, jobs]);
+
+  const extra: Tab[] = [
+    { id: "help", label: ["Help & FAQ", "المساعدة والأسئلة"], short: ["Help", "مساعدة"], icon: CircleHelp },
+    ...pages.filter((p) => p.visible).map((p) => ({ id: `page:${p.id}` as View, label: [p.title || t("nav.page"), p.title || t("nav.page")] as [string, string], short: [p.title, p.title] as [string, string], icon: FileText })),
   ];
-  const go = (id: string) => { setMenu(false); scrollToId(id); };
+  const isDesktop = vp.size === "desktop";
+  const accountLabel = me ? (me.provider?.business || me.name).split(" ")[0] : pick(lang, ["Sign in", "دخول"]);
+  const go = (v: View) => { setMore(false); goView(v); };
+  const moreActive = !tabs.some((x) => x.id === view);
+  const moreItems: Tab[] = [
+    ...extra,
+    { id: "account", label: ["Account", "الحساب"], short: ["", ""], icon: UserRound },
+    ...(canEdit ? [{ id: "admin" as View, label: ["Admin", "الإدارة"] as [string, string], short: ["", ""] as [string, string], icon: ShieldCheck }] : []),
+  ];
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <a href="#studio" onClick={(e) => { e.preventDefault(); go("studio"); }} className="sr-only z-50 rounded-md bg-primary px-3 py-2 text-primary-foreground focus:not-sr-only focus:fixed focus:top-2 focus:start-2">
+    <div className="flex min-h-dvh flex-col">
+      <a href="#view-top" onClick={(e) => { e.preventDefault(); document.getElementById("view-top")?.focus(); }} className="sr-only z-50 rounded-md bg-primary px-3 py-2 text-primary-foreground focus:not-sr-only focus:fixed focus:top-2 focus:start-2">
         {t("nav.skip")}
       </a>
-      <header className="sticky top-0 z-40 border-b bg-background/85 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-6xl items-center gap-4 px-4 sm:px-6">
-          <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} className="flex items-center gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden" aria-label={t("nav.top")}>
+      <header className="sticky top-0 z-40 border-b bg-background/85 pt-[env(safe-area-inset-top)] backdrop-blur">
+        <div className={cn("mx-auto flex max-w-7xl items-center gap-3 px-4 sm:px-6", vp.compact ? "h-12" : "h-16")}>
+          <button type="button" onClick={() => go("home")} className="flex shrink-0 items-center gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden" aria-label={t("nav.top")}>
             <Logo />
-            <span className="font-display text-2xl tracking-tight">{t("brand")}</span>
+            <span className={cn("font-display tracking-tight", vp.size === "phone" ? "text-xl" : "text-2xl")}>{t("brand")}</span>
           </button>
-          <nav aria-label={t("nav.sections")} className="ms-6 hidden flex-1 items-center gap-1 lg:flex">
-            {nav.map((n) => (
-              <button key={n.id} type="button" onClick={() => go(n.id)} className="rounded-full px-3 py-1.5 text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden">
-                {n.label}
-              </button>
-            ))}
-          </nav>
+          {isDesktop && (
+            <nav aria-label={t("nav.sections")} className="ms-4 flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+              {[...tabs, ...extra].map((n) => (
+                <button key={n.id} type="button" onClick={() => go(n.id)} aria-current={view === n.id ? "page" : undefined}
+                  className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden", view === n.id ? "bg-primary text-primary-foreground" : "hover:bg-muted")}>
+                  <n.icon className="size-4" aria-hidden="true" /> {pick(lang, n.label)}
+                </button>
+              ))}
+            </nav>
+          )}
           <div className="ms-auto flex items-center gap-1 sm:gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              lang={lang === "ar" ? "en" : "ar"}
-              aria-label={t("nav.langLabel")}
-              onClick={() => update((d) => ({ ...d, lang: d.lang === "ar" ? "en" : "ar" }))}
-            >
-              <Languages className="size-4" aria-hidden="true" /> {t("nav.lang")}
+            <Button variant="outline" size="sm" lang={lang === "ar" ? "en" : "ar"} aria-label={t("nav.langLabel")} onClick={() => update((d) => ({ ...d, lang: d.lang === "ar" ? "en" : "ar" }))}>
+              <Languages className="size-4" aria-hidden="true" /> <span className={cn(vp.compact && "sr-only")}>{t("nav.lang")}</span>
             </Button>
-            {canEdit && (
-              <Button variant="ghost" size="sm" aria-label={t("nav.editor")} onClick={() => setUi({ adminOpen: true })}>
-                <PencilRuler className="size-4" /> <span className="hidden sm:inline">{t("nav.editor")}</span>
+            {canEdit && isDesktop && (
+              <Button variant={view === "admin" ? "secondary" : "ghost"} size="sm" aria-current={view === "admin" ? "page" : undefined} onClick={() => go("admin")}>
+                <ShieldCheck className="size-4" /> {pick(lang, ["Admin", "الإدارة"])}
               </Button>
             )}
-            <Button size="sm" aria-label={accountName || (cloudEnabled && signedIn ? t("nav.profile") : cloudEnabled ? t("auth.signInTitle") : t("nav.save"))} onClick={() => setUi({ accountOpen: true })}>
-              <UserRound className="size-4" /> <span className="hidden sm:inline">{accountName ? accountName.split(" ")[0] : cloudEnabled ? (signedIn ? t("nav.profile") : t("auth.signInTitle")) : t("nav.save")}</span>
-            </Button>
-            <Button variant="ghost" size="icon" className="lg:hidden" aria-label={menu ? t("nav.closeMenu") : t("nav.openMenu")} aria-expanded={menu} aria-controls="mobile-nav" onClick={() => setMenu((m) => !m)}>
-              {menu ? <X className="size-5" /> : <Menu className="size-5" />}
+            <NotificationBell />
+            <Button size="sm" variant={view === "account" ? "secondary" : "default"} className="relative" aria-current={view === "account" ? "page" : undefined}
+              aria-label={`${pick(lang, ["Account", "الحساب"])}: ${accountLabel}${pending ? ` (${pending})` : ""}`} onClick={() => go("account")}>
+              <UserRound className="size-4" /> <span className="hidden max-w-28 truncate sm:inline">{accountLabel}</span>
+              {pending > 0 && <span className="absolute -end-1.5 -top-1.5 grid min-w-5 place-items-center rounded-full bg-orange-600 px-1 text-[11px] font-semibold text-white tabular-nums" aria-hidden="true">{pending}</span>}
             </Button>
           </div>
         </div>
-        <nav id="mobile-nav" aria-label={t("nav.sections")} className={cn("border-t px-4 py-2 lg:hidden", !menu && "hidden")}>
-          {nav.map((n) => (
-            <button key={n.id} type="button" onClick={() => go(n.id)} className="block w-full rounded-md px-2 py-2 text-start text-sm hover:bg-muted">
-              {n.label}
-            </button>
-          ))}
-        </nav>
       </header>
-      <main className="flex flex-1 flex-col">
+
+      {simulating !== null && me && (
+        <div role="status" className="sticky top-[calc(var(--hdr,4rem))] z-30 flex flex-wrap items-center justify-center gap-2 bg-amber-400 px-4 py-1.5 text-center text-sm text-amber-950">
+          {pick(lang, ["Viewing as {n} (test account). Email, WhatsApp and SMS are not sent while you test.", "تعرض المنصة كـ {n} (حساب تجريبي). لا يُرسل بريد أو واتساب أو رسائل أثناء الاختبار."]).replace("{n}", me.provider?.business || me.name)}
+          <Button size="sm" variant="outline" className="h-7 border-amber-900/30 bg-amber-50/70 text-amber-950" onClick={() => { stopSimulation(); goView("admin"); }}>{pick(lang, ["Back to admin", "رجوع للإدارة"])}</Button>
+        </div>
+      )}
+      <main className="flex flex-1 flex-col pb-[var(--nav-h,0px)]">
         <Outlet />
       </main>
-      <AdminSheet open={adminOpen && canEdit} onOpenChange={(o) => setUi({ adminOpen: o })} />
-      <AccountDialog />
-      <Toaster />
+
+      {!isDesktop && (
+        <nav aria-label={t("nav.sections")} className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+          <ul className={cn("mx-auto grid max-w-2xl", vp.compact ? "h-12" : "h-16")} style={{ gridTemplateColumns: `repeat(${tabs.length + 1}, minmax(0, 1fr))` }}>
+            {tabs.map((n) => (
+              <li key={n.id}>
+                <button type="button" onClick={() => go(n.id)} aria-current={view === n.id ? "page" : undefined}
+                  className={cn("flex size-full flex-col items-center justify-center gap-0.5 text-[11px] transition-colors focus-visible:bg-muted focus-visible:outline-hidden", view === n.id ? "text-primary" : "text-muted-foreground")}>
+                  <span className={cn("grid place-items-center rounded-full px-3 py-0.5 transition-colors", view === n.id && "bg-primary/10")}><n.icon className="size-5" aria-hidden="true" /></span>
+                  <span className={cn("max-w-full truncate px-0.5", vp.compact && "sr-only")}>{pick(lang, n.short)}</span>
+                </button>
+              </li>
+            ))}
+            <li>
+              <button type="button" onClick={() => setMore(true)} aria-haspopup="dialog" aria-expanded={more}
+                className={cn("flex size-full flex-col items-center justify-center gap-0.5 text-[11px] focus-visible:bg-muted focus-visible:outline-hidden", moreActive ? "text-primary" : "text-muted-foreground")}>
+                <span className={cn("grid place-items-center rounded-full px-3 py-0.5", moreActive && "bg-primary/10")}><Ellipsis className="size-5" aria-hidden="true" /></span>
+                <span className={cn(vp.compact && "sr-only")}>{pick(lang, ["More", "المزيد"])}</span>
+              </button>
+            </li>
+          </ul>
+        </nav>
+      )}
+
+      <Sheet open={more} onOpenChange={setMore}>
+        <SheetContent side="bottom" className="max-h-[80dvh] overflow-y-auto rounded-t-2xl pb-[calc(env(safe-area-inset-bottom)+1rem)]">
+          <SheetHeader>
+            <SheetTitle>{pick(lang, ["More", "المزيد"])}</SheetTitle>
+            <SheetDescription className="sr-only">{t("nav.sections")}</SheetDescription>
+          </SheetHeader>
+          <ul className="grid grid-cols-2 gap-2 px-4 sm:grid-cols-3">
+            {moreItems.map((n) => (
+              <li key={n.id}>
+                <button type="button" onClick={() => go(n.id)} aria-current={view === n.id ? "page" : undefined}
+                  className={cn("flex w-full items-center gap-2 rounded-xl border p-3 text-start text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden", view === n.id ? "border-primary bg-primary/5" : "hover:bg-muted")}>
+                  <n.icon className="size-5 shrink-0 text-primary" aria-hidden="true" /> {pick(lang, n.label)}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </SheetContent>
+      </Sheet>
+      <Toaster position={isDesktop ? "bottom-right" : "top-center"} />
     </div>
   );
 }
