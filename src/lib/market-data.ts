@@ -1,3 +1,4 @@
+import type { PricingOverrides } from "@/lib/pricing-config";
 import type { Section } from "@/lib/nook-brands";
 
 // Services marketplace: categories and services (admin-editable), accounts for
@@ -513,6 +514,8 @@ export interface SiteSettings {
   hiddenProducts: string[];
   /** Show the demo providers, homeowners and requests (turn off before going live). */
   demo: boolean;
+  /** Site-wide changes to the costing constants (admin). */
+  pricing?: PricingOverrides;
 }
 export const HOME_SECTIONS: { id: string; label: Bi }[] = [
   { id: "stages", label: ["Finishing stages ribbon", "شريط مراحل التشطيب"] }, { id: "quick", label: ["Quick start", "ابدأ بسرعة"] },

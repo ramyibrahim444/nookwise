@@ -1,6 +1,7 @@
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Brush, ExternalLink, Grid2x2, ImagePlus, Layers, Loader2, RotateCcw, Store, Trash2 } from "lucide-react";
 import { SurfaceThumb } from "@/components/nook/thumb";
+import { Fold } from "@/components/nook/fold";
 import { openCatalog } from "@/lib/nook-ui";
 import { Button } from "@/components/ui/button";
 import { ProLinks } from "@/components/nook/pro-links";
@@ -9,12 +10,19 @@ import { Label } from "@/components/ui/label";
 import { useConfirm } from "@/hooks/use-confirm";
 import type { Room } from "@/lib/nook-data";
 import { pick, type CustomItem } from "@/lib/nook-catalog";
-import { FINISHES, finish, finishNeed, hasWallTiles, provider, shopLink, surfaceProviders, type Finish, type Pick, type RoomFinish, type Surface } from "@/lib/nook-brands";
+import { finish, hasWallTiles, provider, shopLink, type Pick, type RoomFinish, type Surface } from "@/lib/nook-brands";
 import { uid, useLang, useNook } from "@/lib/nook-store";
+import { FeedStatusChip, QuantityBox } from "@/components/nook/catalog-sheet";
+import { allProducts, merchantName, productForPick, sectionOfSurface, surfaceNeed, type CatProduct } from "@/lib/nook-products";
+import { ensureFeeds, mergeFeeds, statusForProduct, useCatalogFeeds } from "@/lib/catalog-providers";
+import { useMarket } from "@/lib/market-store";
+import { projectGeo } from "@/lib/fp-quantities";
+import { resolvePricing } from "@/lib/pricing-config";
 import { cn } from "@/lib/utils";
 
 const TX = {
-  title: ["Surfaces & finishes", "الأسطح والتشطيبات"],
+  title: ["Tiles, ceramics, paint & floors", "البلاط والسيراميك والدهانات والأرضيات"],
+  design: ["Interior design: tiles, ceramics, paint & floors", "التصميم الداخلي: بلاط وسيراميك ودهانات وأرضيات"],
   hint: ["Pick paint, floor and wall tiles from local brands. The 3D view, quantities and budget update straight away.", "اختر الدهانات والأرضيات وسيراميك الحوائط من الماركات المحلية. يتحدّث العرض ثلاثي الأبعاد والكميات والميزانية فورًا."],
   wall: ["Wall paint", "دهان الحوائط"], floor: ["Floor", "الأرضية"], tile: ["Wall tiles", "سيراميك الحوائط"],
   tileBath: ["Bathroom walls", "حوائط الحمام"], tileKitchen: ["Kitchen splash-back", "ظهر المطبخ (الباك سبلاش)"],
@@ -72,22 +80,33 @@ async function tilePhoto(file: File): Promise<string> {
   });
 }
 
-interface Props { room: Room; rooms: Room[]; onFinish: (ids: string[], s: Surface, pick: Pick | undefined) => void }
+interface Props { room: Room; rooms: Room[]; onFinish: (ids: string[], s: Surface, pick: Pick | undefined) => void; /** Shown inside another section (whole-home finishes). */ bare?: boolean }
 
-export function FinishPanel({ room, rooms, onFinish }: Props) {
+export function FinishPanel({ room, rooms, onFinish, bare }: Props) {
   const lang = useLang();
   const tx = (k: Key, v?: Record<string, string | number>) => {
     let s: string = pick(lang, TX[k]);
     for (const [a, b] of Object.entries(v ?? {})) s = s.split(`{${a}}`).join(String(b));
     return s;
   };
-  const { custom, wall: conceptWall, floor: conceptFloor, update } = useNook();
+  const { custom, wall: conceptWall, floor: conceptFloor, update, plans, answers, pricing, rooms: allRooms } = useNook();
+  const mProducts = useMarket((x) => x.products);
+  const merchants = useMarket((x) => x.merchants);
+  const hidden = useMarket((x) => x.settings.hiddenProducts);
+  const configs = useCatalogFeeds((x) => x.configs);
+  const status = useCatalogFeeds((x) => x.status);
+  const feeds = useCatalogFeeds((x) => x.feeds);
+  const catalog = useMemo(() => mergeFeeds(allProducts(mProducts, hidden), configs, feeds, hidden), [mProducts, hidden, configs, feeds]);
+  const geo = useMemo(() => projectGeo(allRooms, plans).rooms[room.id] ?? null, [allRooms, plans, room.id]);
+  const waste = useMemo(() => resolvePricing(undefined, pricing).waste, [pricing]);
+  useEffect(() => { ensureFeeds(); }, []);
   const confirm = useConfirm();
   const tiles = custom.filter((c) => c.tile);
   const surfaces: Surface[] = hasWallTiles(room.type) ? ["wall", "floor", "tile"] : ["wall", "floor"];
   const [surface, setSurface] = useState<Surface>("wall");
   const s = surfaces.includes(surface) ? surface : "wall";
   const [brand, setBrand] = useState<string>("");
+  const [col, setCol] = useState<string>("");
   const [allLines, setAllLines] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -97,19 +116,25 @@ export function FinishPanel({ room, rooms, onFinish }: Props) {
 
   const cur: Pick | undefined = room.finish?.[s as keyof RoomFinish];
   const curF = finish(cur?.p);
+  const curP = cur && !cur.p.startsWith("mine:") ? productForPick(catalog, cur) : undefined;
   const curTile = cur?.p.startsWith("mine:") ? tiles.find((t) => `mine:${t.id}` === cur.p) : undefined;
   const wet = room.type === "bathroom" || room.type === "kitchen";
-  const brands = surfaceProviders(s);
-  const allProducts = FINISHES.filter((f) => f.surface === s && (!brand || f.provider === brand));
+  const inSurface = catalog.filter((p) => p.kind === "surface" && p.section === sectionOfSurface(s));
+  const brands = [...new Set(inSurface.map((p) => p.merchant))];
+  const ofBrand = inSurface.filter((p) => !brand || p.merchant === brand);
+  const cols = brand ? [...new Map(ofBrand.filter((p) => p.collection).map((p) => [p.collection![0], p.collection!])).values()] : [];
+  const lines = ofBrand.filter((p) => !col || p.collection?.[0] === col);
+  const isCur = (p: CatProduct) => curP?.id === p.id;
   // Keep the chosen line visible even when the list is folded.
-  const products = allLines || allProducts.length <= 6 ? allProducts : [...allProducts.slice(0, 6), ...allProducts.slice(6).filter((f) => f.id === cur?.p)];
+  const products = allLines || lines.length <= 6 ? lines : [...lines.slice(0, 6), ...lines.slice(6).filter(isCur)];
   const set = (p: Pick | undefined) => { setNote(null); onFinish([room.id], s, p); };
-  const choose = (f: Finish) => set({ p: f.id, c: f.shades.some((x) => x.hex === cur?.c) ? cur!.c : f.shades[0].hex });
+  const choose = (p: CatProduct) => set({ p: p.finishId ?? `custom:${p.id}`, c: p.colors.some((x) => x.hex === cur?.c) ? cur!.c : p.colors[0]?.hex ?? "#ffffff" });
   const spread = (ids: string[]) => { onFinish(ids, s, cur); setNote(tx("applied", { n: ids.length })); };
   const sameType = rooms.filter((r) => r.type === room.type).map((r) => r.id);
   const eligible = rooms.filter((r) => s !== "tile" || hasWallTiles(r.type)).map((r) => r.id);
 
-  const need = curF ? finishNeed(curF, s, room) : null;
+  const need = curP ? surfaceNeed(curP, room, geo, answers, waste) : null;
+  const fmtP = (p: CatProduct) => (p.price ? `${fmt(p.price[0])}${p.price[1] !== p.price[0] ? `–${fmt(p.price[1])}` : ""} EGP / ${pick(lang, p.unit)}` : `${tx("ask")} · ${pick(lang, p.unit)}`);
   const labelFor = (x: Surface) => x === "tile" ? (room.type === "bathroom" ? tx("tileBath") : tx("tileKitchen")) : tx(x);
   const Icon = { wall: Brush, floor: Grid2x2, tile: Layers }[s];
 
@@ -157,11 +182,7 @@ export function FinishPanel({ room, rooms, onFinish }: Props) {
   const card = "rounded-lg border bg-background p-2.5 text-start transition-colors hover:border-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden";
 
   return (
-    <section aria-labelledby="fin-title" className="space-y-4 rounded-xl border bg-card p-4">
-      <div>
-        <h3 id="fin-title" className="font-display text-xl">{tx("title")}</h3>
-        <p className="mt-1 max-w-prose text-sm text-muted-foreground">{tx("hint")}</p>
-      </div>
+    <Fold id={bare ? "fin-home" : "fin"} titleId="fin-title" icon={Brush} title={bare ? `${tx("title")} · ${room.name}` : tx("design")} hint={tx("hint")} size={bare ? "sm" : "lg"}>
       <div className="inline-flex flex-wrap rounded-full border bg-background p-1" role="tablist" aria-label={tx("title")}>
         {surfaces.map((x) => (
           <button key={x} role="tab" type="button" aria-selected={s === x} onClick={() => { setSurface(x); setBrand(""); setNote(null); setDraft(null); }}
@@ -180,7 +201,7 @@ export function FinishPanel({ room, rooms, onFinish }: Props) {
           <p className="text-xs text-muted-foreground"><Icon className="me-1 inline size-3.5" aria-hidden="true" />{tx("current")} · {labelFor(s)}</p>
           <p className="truncate font-medium">
             {curTile ? `${tx("mine")} · ${curTile.name} (${Math.round(curTile.w * 100)}×${Math.round(curTile.h * 100)})`
-              : curF ? `${pick(lang, provider(curF.provider)!.name)} · ${pick(lang, curF.line)} · ${pick(lang, curF.shades.find((x) => x.hex === cur!.c)?.name ?? [cur!.c, cur!.c])}`
+              : curP ? `${pick(lang, merchantName(curP.merchant, merchants))} · ${pick(lang, curP.name)} · ${pick(lang, curP.colors.find((x) => x.hex === cur!.c)?.name ?? [cur!.c, cur!.c])}`
               : tx("concept")}
           </p>
         </div>
@@ -190,30 +211,40 @@ export function FinishPanel({ room, rooms, onFinish }: Props) {
 
       {/* Brands */}
       <div className="flex flex-wrap gap-1.5" role="group" aria-label={labelFor(s)}>
-        <Button size="sm" variant={brand === "" ? "default" : "outline"} aria-pressed={brand === ""} onClick={() => setBrand("")}>{tx("all")}</Button>
+        <Button size="sm" variant={brand === "" ? "default" : "outline"} aria-pressed={brand === ""} onClick={() => { setBrand(""); setCol(""); }}>{tx("all")}</Button>
         {brands.map((b) => (
-          <Button key={b.id} size="sm" variant={brand === b.id ? "default" : "outline"} aria-pressed={brand === b.id} onClick={() => setBrand(b.id)}>{pick(lang, b.name)}</Button>
+          <Button key={b} size="sm" variant={brand === b ? "default" : "outline"} aria-pressed={brand === b} onClick={() => { setBrand(b); setCol(""); }}>{pick(lang, merchantName(b, merchants))}</Button>
         ))}
       </div>
-      {brand && <p className="text-xs text-muted-foreground">{pick(lang, provider(brand)!.note)}</p>}
+      {brand && provider(brand) && <p className="text-xs text-muted-foreground">{pick(lang, provider(brand)!.note)}</p>}
+      {cols.length > 1 && (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={pick(lang, ["Collection", "المجموعة"])}>
+          <button type="button" aria-pressed={col === ""} onClick={() => setCol("")} className={cn("rounded-md border px-2.5 py-1 text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden", col === "" ? "border-primary bg-primary/10 text-primary" : "hover:bg-muted")}>{pick(lang, ["All collections", "كل المجموعات"])}</button>
+          {cols.map((c) => (
+            <button key={c[0]} type="button" aria-pressed={col === c[0]} onClick={() => setCol(c[0])} className={cn("rounded-md border px-2.5 py-1 text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden", col === c[0] ? "border-primary bg-primary/10 text-primary" : "hover:bg-muted")}>{pick(lang, c)}</button>
+          ))}
+        </div>
+      )}
 
       {/* Products */}
       <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-        {products.map((f) => {
-          const sel = cur?.p === f.id;
-          const pv = provider(f.provider)!;
+        {products.map((p) => {
+          const sel = isCur(p);
+          const wetOk = finish(p.finishId)?.wet;
           return (
-            <li key={f.id}>
-              <button type="button" aria-pressed={sel} onClick={() => choose(f)} className={cn(card, "w-full", sel && "border-primary bg-primary/5 ring-1 ring-primary")}>
+            <li key={p.id}>
+              <button type="button" aria-pressed={sel} onClick={() => choose(p)} className={cn(card, "w-full", sel && "border-primary bg-primary/5 ring-1 ring-primary")}>
                 <span className="flex items-center gap-2">
-                  <SurfaceThumb tex={f.tex} hex={sel && cur ? cur.c : f.shades[0].hex} alt="" px={64} className="size-10 shrink-0 border" />
-                  <span className="text-xs font-medium text-primary">{pick(lang, pv.name)}</span>
-                  {f.wet && <span className="ms-auto rounded-full bg-teal-500/10 px-1.5 py-0.5 text-[10px] text-teal-700 dark:text-teal-300">{tx("washable")}</span>}
+                  <SurfaceThumb tex={p.tex} hex={sel && cur ? cur.c : p.colors[0]?.hex ?? "#dddddd"} image={p.image} alt="" px={64} className="size-10 shrink-0 border" />
+                  <span className="min-w-0">
+                    <span className="block truncate text-xs font-medium text-primary">{pick(lang, merchantName(p.merchant, merchants))}</span>
+                    {p.collection && <span className="block truncate text-[11px] text-muted-foreground">{pick(lang, p.collection)}</span>}
+                  </span>
+                  {wetOk && <span className="ms-auto shrink-0 rounded-full bg-teal-500/10 px-1.5 py-0.5 text-[10px] text-teal-700 dark:text-teal-300">{tx("washable")}</span>}
                 </span>
-                <span className="mt-1 block text-sm leading-snug">{pick(lang, f.line)}</span>
-                <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
-                  {f.price ? `${fmt(f.price[0])}–${fmt(f.price[1])} EGP / ${pick(lang, f.unit)}` : `${tx("ask")} · ${pick(lang, f.unit)}`}
-                </span>
+                <span className="mt-1 block text-sm leading-snug">{pick(lang, p.name)}</span>
+                <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">{fmtP(p)}</span>
+                <FeedStatusChip status={statusForProduct(p, status)} lang={lang} className="mt-1" />
               </button>
             </li>
           );
@@ -221,32 +252,32 @@ export function FinishPanel({ room, rooms, onFinish }: Props) {
       </ul>
 
       <div className="flex flex-wrap gap-2">
-        {allProducts.length > 6 && (
+        {lines.length > 6 && (
           <Button size="sm" variant="outline" aria-expanded={allLines} onClick={() => setAllLines((v) => !v)}>
-            {allLines ? pick(lang, ["Show fewer", "عرض أقل"]) : pick(lang, ["Show all {n} ranges", "عرض كل التشكيلات ({n})"]).replace("{n}", String(allProducts.length))}
+            {allLines ? pick(lang, ["Show fewer", "عرض أقل"]) : pick(lang, ["Show all {n} ranges", "عرض كل التشكيلات ({n})"]).replace("{n}", String(lines.length))}
           </Button>
         )}
         <Button size="sm" variant="secondary" onClick={() => openCatalog({ section: s === "wall" ? "paint" : s === "floor" ? "floor" : "wallTile" })}><Store className="size-4" /> {pick(lang, ["Browse with pictures", "تصفح بالصور"])}</Button>
       </div>
 
       {/* Shades for the chosen product */}
-      {curF && (
+      {curP && cur && (
         <div>
-          <p className="mb-2 text-sm font-medium">{tx("shade")} · {pick(lang, provider(curF.provider)!.name)}</p>
+          <p className="mb-2 text-sm font-medium">{tx("shade")} · {pick(lang, merchantName(curP.merchant, merchants))}</p>
           <div className="flex flex-wrap items-center gap-2">
-            {curF.shades.map((x) => {
+            {curP.colors.map((x) => {
               const sel = cur?.c === x.hex;
               return (
-                <button key={x.hex} type="button" aria-pressed={sel} aria-label={pick(lang, x.name)} title={pick(lang, x.name)} onClick={() => set({ p: curF.id, c: x.hex })}
+                <button key={x.hex + x.name[0]} type="button" aria-pressed={sel} aria-label={pick(lang, x.name)} title={pick(lang, x.name)} onClick={() => set({ p: cur.p, c: x.hex })}
                   className={cn("size-9 overflow-hidden rounded-full border-2 shadow-sm transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden", sel ? "border-primary ring-2 ring-primary/40" : "border-background")}
                   style={{ background: x.hex }}>
-                  {curF.tex !== "paint" && <SurfaceThumb tex={curF.tex} hex={x.hex} alt="" px={48} className="size-full rounded-none" />}
+                  {curP.tex && curP.tex !== "paint" && <SurfaceThumb tex={curP.tex} hex={x.hex} alt="" px={48} className="size-full rounded-none" />}
                 </button>
               );
             })}
             {s === "wall" && (
               <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                <input type="color" value={cur?.c ?? "#f4efe6"} onChange={(e) => set({ p: curF.id, c: e.target.value })} className="size-9 cursor-pointer rounded-full border bg-transparent p-0.5" aria-label={tx("anyCode")} />
+                <input type="color" value={cur?.c ?? "#f4efe6"} onChange={(e) => set({ p: cur.p, c: e.target.value })} className="size-9 cursor-pointer rounded-full border bg-transparent p-0.5" aria-label={tx("anyCode")} />
                 {tx("anyCode")}
               </label>
             )}
@@ -256,21 +287,23 @@ export function FinishPanel({ room, rooms, onFinish }: Props) {
       )}
 
       {/* Quantity and cost */}
-      {need && curF && (
-        <dl className="grid grid-cols-3 gap-2 rounded-lg bg-muted/50 p-3 text-sm">
-          <div><dt className="text-xs text-muted-foreground">{tx("area")}</dt><dd className="font-display text-lg tabular-nums">{need.area.toFixed(1)} {tx("m2")}</dd></div>
-          <div><dt className="text-xs text-muted-foreground">{tx("need")}</dt><dd className="font-display text-lg tabular-nums">{need.unitIsBucket ? `${need.qty} ${tx("buckets")}` : `${need.qty} ${tx("m2")}`}</dd></div>
-          <div><dt className="text-xs text-muted-foreground">{tx("cost")}</dt><dd className="font-display text-lg tabular-nums">{need.low !== null ? `${fmt(need.low)}–${fmt(need.high!)}` : tx("ask")}</dd></div>
-          <p className="col-span-full text-xs text-muted-foreground">{tx("priceNote")}</p>
-        </dl>
+      {need && curP && (
+        <div className="space-y-1.5">
+          <QuantityBox need={need} room={room} bathFull={(answers?.bathWalls ?? "full") === "full"} lang={lang} className="text-sm" />
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span className="tabular-nums">{fmtP(curP)}</span>
+            <FeedStatusChip status={statusForProduct(curP, status)} lang={lang} />
+          </div>
+          <p className="text-xs text-muted-foreground">{tx("priceNote")}</p>
+        </div>
       )}
 
       <div className="flex flex-wrap gap-2">
         {cur && sameType.length > 1 && <Button size="sm" variant="outline" onClick={() => spread(sameType)}>{tx("applyType")}</Button>}
         {cur && eligible.length > 1 && <Button size="sm" variant="outline" onClick={() => spread(eligible)}>{tx("applyAll")}</Button>}
-        {curF && (
+        {curP && (curP.url || provider(curP.merchant)) && (
           <Button size="sm" variant="ghost" asChild>
-            <a href={shopLink(provider(curF.provider)!, curF.line[0])} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-4" /> {tx("find")}</a>
+            <a href={curP.url ?? shopLink(provider(curP.merchant)!, curP.name[0])} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-4" /> {tx("find")}</a>
           </Button>
         )}
       </div>
@@ -315,6 +348,6 @@ export function FinishPanel({ room, rooms, onFinish }: Props) {
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
       )}
-    </section>
+    </Fold>
   );
 }

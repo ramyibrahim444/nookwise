@@ -1,15 +1,11 @@
 import { useState } from "react";
-import { Building, Building2, Check, Columns2, Copy, House, Layers, Pencil, Plus, RotateCcw, Rows3, Save, Trash2, type LucideIcon } from "lucide-react";
+import { Check, Copy, Pencil, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useConfirm } from "@/hooks/use-confirm";
 import { pick, type Bi } from "@/lib/nook-catalog";
 import type { Room } from "@/lib/nook-data";
 import { applyView, deleteOption, duplicateOption, makeView, renameOption, resetRoom, roomsWithOptions, saveAsNew, switchTo, type ResetWhat } from "@/lib/nook-options";
-import { buildUnit, floorName, UNIT_DEFAULTS, UNIT_TYPES, type UnitType } from "@/lib/nook-units";
-import { autoArrange } from "@/lib/nook-home";
-import type { UnitDefaults } from "@/lib/market-data";
-import { useMarket } from "@/lib/market-store";
 import { useLang, useNook } from "@/lib/nook-store";
 import { cn } from "@/lib/utils";
 
@@ -37,7 +33,7 @@ const T = {
   summary: ["{t} · {n} rooms on {f} floor(s)", "{t} · {n} غرفة على {f} دور"], custom: ["Your own layout", "تخطيطك الخاص"],
 } as const satisfies Record<string, Bi>;
 
-const ICON: Record<UnitType, LucideIcon> = { apartment: Building2, penthouse: Building, villa: House, twin: Columns2, town: Rows3, ivilla: Layers };
+
 const chip = "inline-flex items-center gap-1 rounded-full border px-3 py-1 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden";
 
 function useTx() {
@@ -46,7 +42,7 @@ function useTx() {
 }
 
 /** Saved options for one room, and resets. */
-export function DesignOptions({ room, onRoom }: { room: Room; onRoom: (fn: (r: Room) => Room) => void }) {
+export function DesignOptions({ room, onRoom, bare }: { room: Room; onRoom: (fn: (r: Room) => Room) => void; bare?: boolean }) {
   const { lang, tx } = useTx();
   const confirm = useConfirm();
   const [renaming, setRenaming] = useState(false);
@@ -60,7 +56,7 @@ export function DesignOptions({ room, onRoom }: { room: Room; onRoom: (fn: (r: R
     setResetOpen(false);
   };
   return (
-    <section aria-label={tx("opts")} className="space-y-2 rounded-xl border bg-card p-3">
+    <section aria-label={tx("opts")} className={cn("space-y-2", !bare && "rounded-xl border bg-card p-3")}>
       <div className="flex flex-wrap items-center gap-1.5">
         <h3 className="me-1 text-sm font-semibold">{tx("opts")}</h3>
         {opts.map((o) => (
@@ -106,7 +102,7 @@ export function DesignOptions({ room, onRoom }: { room: Room; onRoom: (fn: (r: R
 }
 
 /** Whole-home views: which option each room shows. */
-export function HomeViews() {
+export function HomeViews({ bare }: { bare?: boolean } = {}) {
   const { lang, tx } = useTx();
   const confirm = useConfirm();
   const rooms = useNook((s) => s.rooms);
@@ -126,7 +122,7 @@ export function HomeViews() {
   };
   const sel = "h-9 rounded-md border border-input bg-background px-2 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden";
   return (
-    <section aria-label={tx("views")} className="space-y-2 rounded-xl border bg-card p-3">
+    <section aria-label={tx("views")} className={cn("space-y-2", !bare && "rounded-xl border bg-card p-3")}>
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-semibold">{tx("views")}</h3>
         <select aria-label={tx("views")} className={sel} value={activeView ?? ""} onChange={(e) => show(e.target.value)}>
@@ -148,85 +144,6 @@ export function HomeViews() {
         </form>
       ) : <p className="text-xs text-muted-foreground">{tx("needOpts")}</p>}
       <p className="text-xs text-muted-foreground">{tx("viewsHint")}</p>
-    </section>
-  );
-}
-
-/** Starting point by unit type (apartment, penthouse, villa…). */
-export function UnitStart({ onApplied }: { onApplied: (firstRoomId: string) => void }) {
-  const { lang, tx } = useTx();
-  const confirm = useConfirm();
-  const unitType = useNook((s) => s.unitType) as UnitType | undefined;
-  const rooms = useNook((s) => s.rooms);
-  const update = useNook((s) => s.update);
-  const overrides = useMarket((s) => s.settings.unitDefaults);
-  const defaultsFor = (t: UnitType): UnitDefaults => ({ ...UNIT_DEFAULTS[t], ...(overrides[t] ?? {}) });
-  const [open, setOpen] = useState(false);
-  const [type, setType] = useState<UnitType>(unitType ?? "apartment");
-  const [o, setO] = useState<UnitDefaults>(defaultsFor(unitType ?? "apartment"));
-  const floors = new Set(rooms.map((r) => r.level ?? 0)).size;
-  const label = unitType ? pick(lang, UNIT_TYPES.find((u) => u.id === unitType)!.label) : tx("custom");
-  const preview = open ? buildUnit(type, o, lang) : [];
-  const byLevel = [...new Set(preview.map((r) => r.level ?? 0))].sort();
-  const apply = async () => {
-    if (!(await confirm({ title: tx("applyQ"), description: tx("applyD"), confirmLabel: tx("apply"), cancelLabel: tx("cancel") }))) return;
-    const built = buildUnit(type, o, lang);
-    const pos = autoArrange(built);
-    const next = built.map((r) => ({ ...r, ...pos[r.id] }));
-    update((d) => ({ ...d, rooms: next, unitType: type, views: [], activeView: undefined }));
-    setOpen(false);
-    if (next[0]) onApplied(next[0].id);
-  };
-  const num = (k: "bedrooms" | "bathrooms" | "levels" | "balconies", min: number, max: number) => (
-    <label className="block text-sm">
-      <span className="text-muted-foreground">{tx(k)}</span>
-      <select className="mt-1 h-9 w-full rounded-md border border-input bg-background px-2 text-sm" value={o[k]} onChange={(e) => setO({ ...o, [k]: Number(e.target.value) })}>
-        {Array.from({ length: max - min + 1 }, (_, i) => i + min).map((v) => <option key={v} value={v}>{v}</option>)}
-      </select>
-    </label>
-  );
-  return (
-    <section aria-label={tx("start")} className="rounded-xl border bg-card p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-sm font-semibold">{tx("start")}</h3>
-        <span className="text-sm text-muted-foreground">{tx("summary", { t: label, n: rooms.length, f: floors })}</span>
-        <Button size="sm" variant={open ? "ghost" : "outline"} className="ms-auto h-8" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? tx("close") : tx("change")}</Button>
-      </div>
-      {open && (
-        <div className="mt-3 space-y-3">
-          <p className="text-xs text-muted-foreground">{tx("startHint")}</p>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {UNIT_TYPES.map((u) => {
-              const Icon = ICON[u.id];
-              return (
-                <button key={u.id} type="button" aria-pressed={type === u.id} onClick={() => { setType(u.id); setO(defaultsFor(u.id)); }}
-                  className={cn("rounded-lg border p-2.5 text-start focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden", type === u.id ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-muted")}>
-                  <span className="flex items-center gap-1.5 font-medium"><Icon className="size-4 text-primary" aria-hidden="true" /> {pick(lang, u.label)}</span>
-                  <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">{pick(lang, u.hint)}</span>
-                </button>
-              );
-            })}
-          </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {num("bedrooms", 0, 8)}{num("bathrooms", 1, 8)}{num("levels", 1, 3)}{num("balconies", 0, 4)}
-          </div>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label={tx("start")}>
-            {(["garden", "roof", "stairs", "elevator", "maid", "laundry", "dressing"] as const).map((k) => (
-              <button key={k} type="button" aria-pressed={o[k]} onClick={() => setO({ ...o, [k]: !o[k] })}
-                className={cn(chip, "text-xs", o[k] ? "border-primary bg-primary/10 text-primary" : "hover:bg-muted")}>
-                {o[k] && <Check className="size-3.5" aria-hidden="true" />} {tx(k)}
-              </button>
-            ))}
-          </div>
-          <div className="rounded-lg bg-muted/50 p-2 text-xs">
-            <p className="font-medium">{tx("creates", { n: preview.length })}</p>
-            {byLevel.map((lv) => (
-              <p key={lv}><span className="font-medium">{floorName(lv, preview, lang)}:</span> {preview.filter((r) => (r.level ?? 0) === lv).map((r) => r.name).join(" · ")}</p>
-            ))}
-          </div>
-          <Button onClick={() => void apply()}>{tx("apply")}</Button>
-        </div>
-      )}
     </section>
   );
 }

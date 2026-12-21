@@ -3,7 +3,8 @@ import { FileDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 /** Static-site version: prints only the target, so "Save as PDF" in the print dialog produces the plan. */
-export function PdfExportButton({ targetRef, children }: { targetRef: RefObject<HTMLElement | null>; fileName: string; children?: ReactNode }) {
+/** `options` (paper size, margins) is accepted for compatibility; the browser's print dialog sets them here. */
+export function PdfExportButton({ targetRef, children }: { targetRef: RefObject<HTMLElement | null>; fileName: string; options?: Record<string, unknown>; children?: ReactNode }) {
   const print = () => {
     const el = targetRef.current;
     if (!el) return;

@@ -11,6 +11,52 @@ site editor is open to everyone. With Supabase:
 - Consultation requests go to one shared inbox that only admins can read.
 - Only admins see the site editor, and their edits publish for every visitor.
 
+## The studio in six steps
+1. **Start** — one home, one plan: the home type (apartment, duplex, penthouse, villa, twin,
+   town house, iVilla), the counts of bedrooms, bathrooms, floors, balconies and extras, the
+   "Arrange the rooms" list and the floor plan on step 2 are always the same rooms. Choosing a
+   type starts fresh with its usual rooms; changing a count or swapping two rooms (in the list or
+   by tapping them on the drawn plan) updates the plan at once, with Undo. Once you have edited
+   walls by hand (or read a drawing), counts ask whether to keep your walls (the room is added
+   beside the plan, or its space joins the next room) or rebuild a tidy plan; swaps then keep
+   your walls. Rooms added on the plan or in the 3D step are counted here too. Or upload the developer's
+   plan: the rooms are read from the picture in the browser (no AI key needed), you confirm the
+   overall width and the room types, and it becomes your plan with doors, windows and furniture.
+   You can also measure from a room photo or video, or start from a blank page.
+   Choose **Simple** (homeowner) or **Expert** (engineer) mode and an optional budget.
+2. **Floor plan** — node-based walls (corners shared, angled walls allowed, sketch-to-walls,
+   snapping and alignment guides), rooms that share walls, doors (hinged, sliding, arch, entrance)
+   and windows (fixed / sliding / hinged, aluminium or uPVC profile) sized before you place them
+   (narrowed to fit a short wall), columns by size, several floors.
+   Expert mode adds **building changes**: walls to demolish, new walls and new openings, with
+   quantities passed to the estimate.
+3. **3D & interior design** — the whole home as a cut-away "dollhouse" (white walls, thick black wall
+   tops, furniture seen from above) and a walk-through that keeps to free floor space (never
+   through walls or furniture) with a recorded tour video. Each room opens on its **interior
+   design** (tiles, ceramics, paint & floors from local brands), then furniture & appliances,
+   size, design options & reset and measure-from-photo; every section folds, a section bar jumps
+   to any of them and the 3D view has an "Interior design" shortcut. New pieces land on a free
+   stretch of wall (or free floor) clear of furniture and doorways, and follow the pointer when
+   dragged. Catalogue pictures and swatches are drawn in the browser as data: images, on-screen
+   ones first.
+4. **Estimate** — quantities from the plan with waste (ceramics 15%), boxes and bags rounded up,
+   logistics/hidden costs (default 7%, 5–8%) per phase, labour separate from materials, budget
+   comparison; Excel export. Experts and the admin can edit every constant and unit price
+   (admin: Admin → Prices & constants, for everyone; experts: for their own project).
+5. **Finishing steps** — 15 stages with check marks, materials and pros per step.
+6. **Report & files** — an A4 PDF report (summary, plans, 3D pictures, purchase list, finishes),
+   the Excel workbook and the walk-through video. On this static site "Download PDF" opens the
+   print dialog: choose "Save as PDF".
+
+## Shop price feeds (`/api/catalog`)
+Admin → Prices & constants → Catalogue sources can read a shop's live list (a JSON feed or a
+WooCommerce store such as the Cleopatra preset). Browsers can't read most shop sites directly,
+so the site asks its own `/api/catalog?url=…`, which relays only allowed shop hosts and caches
+them for 6 hours. Add more shops with the `CATALOG_HOSTS` variable (comma-separated host names)
+in Cloudflare → Settings → Variables. Without the endpoint (other hosts), feeds are fetched
+directly where the shop allows it, else the last saved list or the built-in prices are used.
+The Cleopatra feed could not be tested from the build environment; check it with "Test" in Admin.
+
 ## Planner features
 - 15 finishing stages in trade order (inspection & design → partitions → electrical and plumbing
   first fix → door frames → plastering → waterproofing with a 48-hour flood test →

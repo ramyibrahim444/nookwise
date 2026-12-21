@@ -3,16 +3,23 @@ import { useEffect } from "react";
 import { toast } from "sonner";
 import { cloudEnabled, loadProfile, loadProject, loadSiteContent, saveProject, saveSiteContent, useAuth } from "@/lib/cloud";
 import type { SiteContent } from "@/lib/nook-data";
-import { upgradeAnswers, upgradeCustom, upgradeRoom, useNook, type NookData } from "@/lib/nook-store";
+import { upgradeAnswers, upgradeCustom, upgradePlans, upgradeRoom, upgradeViews, useNook, type NookData } from "@/lib/nook-store";
+import { ensurePlans } from "@/lib/fp-rooms";
+import { cleanOverrides } from "@/lib/pricing-config";
 import { setCustomItems } from "@/lib/nook-catalog";
 import type { Room } from "@/lib/nook-data";
 import { translate } from "@/lib/nook-i18n";
 
 const tr = (k: "cloud.loadFail" | "cloud.saveFail" | "cloud.contentFail") => translate(useNook.getState().lang, k);
 
-type ProjectData = Pick<NookData, "lang" | "conceptId" | "wall" | "floor" | "accent" | "rooms" | "done" | "answers" | "custom">;
+// Everything about the owner's home travels with the account: rooms, floor plans, views, mode and price overrides.
+const SYNCED = ["lang", "conceptId", "wall", "floor", "accent", "rooms", "done", "answers", "custom", "unitType", "views", "activeView", "plans", "mode", "pricing", "started"] as const;
+type ProjectData = Pick<NookData, (typeof SYNCED)[number]>;
 
-const projectOf = (d: NookData): ProjectData => ({ lang: d.lang, conceptId: d.conceptId, wall: d.wall, floor: d.floor, accent: d.accent, rooms: d.rooms, done: d.done, answers: d.answers, custom: d.custom });
+const projectOf = (d: NookData): ProjectData => ({
+  lang: d.lang, conceptId: d.conceptId, wall: d.wall, floor: d.floor, accent: d.accent, rooms: d.rooms, done: d.done, answers: d.answers, custom: d.custom,
+  unitType: d.unitType, views: d.views, activeView: d.activeView, plans: d.plans, mode: d.mode, pricing: d.pricing, started: d.started,
+});
 
 let loadedFor: string | null = null;
 
@@ -24,8 +31,14 @@ export async function pullProject() {
   if (remote && Array.isArray(remote.rooms)) {
     const custom = upgradeCustom(remote.custom);
     setCustomItems(custom);
+    const lang = remote.lang === "ar" ? "ar" : "en";
     const rooms = remote.rooms.map(upgradeRoom).filter((r): r is Room => r !== null);
-    useNook.getState().update((d) => ({ ...d, ...remote, rooms, custom, answers: upgradeAnswers(remote.answers) ?? d.answers }));
+    // Rooms and plans are kept consistent (homes saved before floor plans get one).
+    const ensured = ensurePlans(rooms, upgradePlans(remote.plans), lang);
+    useNook.getState().update((d) => ({
+      ...d, ...remote, rooms: ensured.rooms, plans: ensured.plans, custom, answers: upgradeAnswers(remote.answers) ?? d.answers,
+      mode: remote.mode === "expert" ? "expert" : "simple", pricing: cleanOverrides(remote.pricing), views: Array.isArray(remote.views) ? upgradeViews(remote.views) : d.views,
+    }));
   } else {
     await saveProject(projectOf(useNook.getState()));
   }
@@ -60,7 +73,7 @@ export function useCloudSync() {
     const unsub = useNook.subscribe((next, prev) => {
       const { session, profile } = useAuth.getState();
       if (!session || loadedFor !== session.userId) return;
-      const changed = (["lang", "conceptId", "wall", "floor", "accent", "rooms", "done", "answers", "custom"] as const).some((k) => next[k] !== prev[k]);
+      const changed = SYNCED.some((k) => next[k] !== prev[k]);
       if (changed) {
         clearTimeout(projTimer);
         projTimer = setTimeout(() => {

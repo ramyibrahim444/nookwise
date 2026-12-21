@@ -103,6 +103,10 @@ export interface Room {
   finish?: RoomFinish;
   /** Floor of the home: 0 ground (or the only floor), 1 first, 2 second, 3 roof level. */
   level?: number;
+  /** The room's outline on its floor plan: corner node ids, counter-clockwise (see fp-model). */
+  loop?: string[];
+  /** Plan position (metres) of the room's own origin: the centre of its inner outline. Item x/z are relative to it. */
+  origin?: { x: number; z: number };
   /** Saved design options for this room; the room shows the active one. */
   options?: RoomOption[];
   activeOption?: string;

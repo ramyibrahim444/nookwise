@@ -1,15 +1,20 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import * as THREE from "three";
 import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, ArrowUpToLine, Circle, Download, Film, Footprints, Maximize2, Minimize2, Moon, Square, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAppShortcut, useShortcutScope } from "@/components/shortcut-provider";
-import { isOutdoor, pick } from "@/lib/nook-catalog";
+import { pick } from "@/lib/nook-catalog";
 import { useLang, useNook } from "@/lib/nook-store";
 import { cn } from "@/lib/utils";
-import { buildRoom, fitSun, setupRenderer, studioEnvironment, type Bag } from "@/lib/nook-scene";
+import { fitSun, setupRenderer, studioEnvironment, type Bag } from "@/lib/nook-scene";
 import { texture } from "@/lib/nook-textures";
-import { doorBetween, homeTour, isConnector, LEVEL_H, roomDoors, sharedSides, type Door, type PlacedRoom } from "@/lib/nook-home";
+import { isConnector, LEVEL_H } from "@/lib/nook-home";
 import { floorName } from "@/lib/nook-units";
+import type { Room } from "@/lib/nook-data";
+import { nodeMap, type Plans, type Pt } from "@/lib/fp-model";
+import { buildFloor, floorExtent } from "@/lib/fp-scene";
+import { levelOfRoom, planDoors } from "@/lib/fp-rooms";
+import { buildNav, cornerView, navFree, navPath, navRoomAt, nearestFree, viewpoint, type NavGrid } from "@/lib/fp-nav";
 
 const TX = {
   label: ["Walk-through of the whole home", "جولة داخل الشقة كاملة"],
@@ -25,28 +30,29 @@ const TX = {
   full: ["Full screen", "ملء الشاشة"], exitFull: ["Exit full screen", "إنهاء ملء الشاشة"],
   map: ["Mini map", "خريطة مصغرة"],
   up: ["Go upstairs", "اصعد للدور الأعلى"], down: ["Go downstairs", "انزل للدور الأسفل"],
-  alone: ["Tip: move rooms on the plan so their walls touch — a doorway appears and you can walk between them.", "نصيحة: حرّك الغرف على المخطط حتى تتلامس حوائطها — سيظهر باب ويمكنك المشي بينها."],
+  alone: ["Tip: add doors between rooms on the plan so you can walk between them.", "نصيحة: أضف أبوابًا بين الغرف على المسقط لتتمكن من المشي بينها."],
+  route: ["The walk keeps to free floor space: it goes round furniture and through doorways.", "الجولة تمشي في المساحة الفاضية فقط: تلف حول الأثاث وتعدّي من الأبواب."],
 } as const;
-
 interface Props {
-  placed: PlacedRoom[];
-  doors: Door[];
+  rooms: Room[];
+  plans: Plans;
   wall: string;
   floor: string;
   accent: string;
   floorStyle?: string;
+  tileHeight?: number | null;
   startId?: string;
   /** Where the walker is (plan metres + heading), a few times a second. */
-  onWhere?: (x: number, z: number, yaw: number, roomId: string | null) => void;
+  onWhere?: (x: number, z: number, yaw: number, roomId: string | null, level: number) => void;
 }
 
 const EYE = 1.62;
-const SPEED = 1.3; // m/s
+const SPEED = 1.15; // m/s
 
-const centre = (p: PlacedRoom) => ({ x: (p.x0 + p.x1) / 2, z: (p.z0 + p.z1) / 2 });
+type Step = { x: number; z: number; pause?: number; look?: number; jump?: boolean; climb?: number; face?: number };
 
-/** First-person walk through every room, with doorways between touching rooms. */
-export function HomeWalk({ placed, doors, wall, floor, accent, floorStyle, startId, onWhere }: Props) {
+/** First-person walk through every room: routes go round furniture and through doorways (never through walls). */
+export function HomeWalk({ rooms, plans, wall, floor, accent, floorStyle, tileHeight = null, startId, onWhere }: Props) {
   const lang = useLang();
   const tx = (k: keyof typeof TX) => pick(lang, TX[k]);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -64,64 +70,32 @@ export function HomeWalk({ placed, doors, wall, floor, accent, floorStyle, start
   const moodRef = useRef(mood);
   moodRef.current = mood;
   const lamps = useRef<{ lights: THREE.PointLight[]; glows: THREE.MeshStandardMaterial[] }>({ lights: [], glows: [] });
-  const start = placed.find((p) => p.room.id === startId) ?? placed[0];
-  const me = useRef({ x: start ? centre(start).x : 0, z: start ? centre(start).z : 0, yaw: Math.PI, pitch: -0.05, level: start?.level ?? 0, from: start?.level ?? 0, y: (start?.level ?? 0) * LEVEL_H });
-  /** Waypoints: walk to a point; pause and look around; jump (no walkable route); or climb to another floor. */
-  const path = useRef<{ x: number; z: number; pause?: number; look?: number; jump?: boolean; climb?: number }[]>([]);
-  const [lv, setLv] = useState(start?.level ?? 0);
+  const levels = useMemo(() => [...new Set(rooms.filter((r) => r.loop?.length && plans[String(levelOfRoom(r))]).map(levelOfRoom))].sort((a, b) => a - b), [rooms, plans]);
+  const startRoom = rooms.find((r) => r.id === startId && r.loop?.length) ?? rooms.find((r) => r.loop?.length);
+  const me = useRef({ x: 0, z: 0, yaw: Math.PI, pitch: -0.05, level: startRoom ? levelOfRoom(startRoom) : 0, from: 0, y: 0, placed: false });
+  const path = useRef<Step[]>([]);
+  const [lv, setLv] = useState(me.current.level);
   const levelGroups = useRef(new Map<number, THREE.Group>());
+  const grids = useRef(new Map<number, NavGrid | null>());
   const hold = useRef<{ move: number; turn: number }>({ move: 0, turn: 0 });
   const drag = useRef<{ x: number; y: number; moved: number } | null>(null);
-  const latest = useRef({ placed, doors, onWhere });
-  latest.current = { placed, doors, onWhere };
+  const latest = useRef({ rooms, plans, onWhere });
+  latest.current = { rooms, plans, onWhere };
   const T = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; root: THREE.Group; sun: THREE.DirectionalLight; ray: THREE.Raycaster; hemi: THREE.HemisphereLight | null; sky: THREE.Mesh; skyMat: THREE.MeshBasicMaterial; ground: THREE.MeshStandardMaterial } | null>(null);
   const tourDone = useRef<(() => void) | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
 
-  // Where may the walker stand? Inside a room (away from walls) or in a doorway.
-  const allowed = (x: number, z: number) => {
-    const m = 0.22;
-    const here = latest.current.placed.filter((p) => p.level === me.current.level);
-    if (here.some((p) => x > p.x0 + m && x < p.x1 - m && z > p.z0 + m && z < p.z1 - m)) return true;
-    const ids = new Set(here.map((p) => p.room.id));
-    return latest.current.doors.filter((d) => ids.has(d.a)).some((d) => d.along === "x"
-      ? Math.abs(x - d.x) < d.width / 2 - 0.12 && Math.abs(z - d.z) < 0.45
-      : Math.abs(z - d.z) < d.width / 2 - 0.12 && Math.abs(x - d.x) < 0.45);
+  const grid = (L = me.current.level) => grids.current.get(L) ?? null;
+  const allowed = (x: number, z: number) => navFree(grid(), { x, z });
+  const spotIn = (roomId: string, L: number): Pt | null => { const g = grid(L); return g ? viewpoint(g, roomId) : null; };
+  /** Waypoints on the current floor to a point, round furniture and through doorways. */
+  const route = (to: Pt, L = me.current.level, from: Pt = { x: me.current.x, z: me.current.z }): Step[] => {
+    const g = grid(L);
+    if (!g) return [{ ...to, jump: true }];
+    const p = navPath(g, from, to);
+    return p ? p.map((q) => ({ x: q.x, z: q.z })) : [{ ...(nearestFree(g, to) ?? to), jump: true }];
   };
-  const roomAt = (x: number, z: number, level = me.current.level) => latest.current.placed.find((p) => p.level === level && x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1) ?? null;
-
-  /** Waypoints from here to a point, through doorways (rooms found breadth first). */
-  const route = (tx2: number, tz: number) => {
-    const from = roomAt(me.current.x, me.current.z), to = roomAt(tx2, tz);
-    const pts: { x: number; z: number }[] = [];
-    if (from && to && from !== to) {
-      const prev = new Map<string, string>();
-      const q = [from.room.id];
-      const seen = new Set(q);
-      while (q.length) {
-        const id = q.shift()!;
-        if (id === to.room.id) break;
-        for (const d of latest.current.doors) {
-          const n = d.a === id ? d.b : d.b === id ? d.a : null;
-          if (n && !seen.has(n)) { seen.add(n); prev.set(n, id); q.push(n); }
-        }
-      }
-      // No doorway route: jump there.
-      if (!prev.has(to.room.id)) return [{ x: tx2, z: tz, jump: true }];
-      const chain = [to.room.id];
-      while (chain[0] !== from.room.id) chain.unshift(prev.get(chain[0])!);
-      for (let i = 0; i + 1 < chain.length; i++) {
-        const d = doorBetween(latest.current.doors, chain[i], chain[i + 1])!;
-        const pa = latest.current.placed.find((p) => p.room.id === chain[i])!, pb = latest.current.placed.find((p) => p.room.id === chain[i + 1])!;
-        const ca = centre(pa), cb = centre(pb);
-        // Approach the doorway square-on, pass through, then step into the next room.
-        if (d.along === "x") { const s = Math.sign(cb.z - ca.z); pts.push({ x: d.x, z: d.z - s * 0.5 }, { x: d.x, z: d.z + s * 0.5 }); }
-        else { const s = Math.sign(cb.x - ca.x); pts.push({ x: d.x - s * 0.5, z: d.z }, { x: d.x + s * 0.5, z: d.z }); }
-      }
-    }
-    pts.push({ x: tx2, z: tz });
-    return pts;
-  };
+  const connectorOn = (L: number) => latest.current.rooms.find((r) => levelOfRoom(r) === L && r.loop?.length && isConnector(r.type));
 
   // Mount renderer and loop.
   useEffect(() => {
@@ -175,6 +149,7 @@ export function HomeWalk({ placed, doors, wall, floor, accent, floorStyle, start
     resize();
 
     let raf = 0, last = performance.now(), lastReport = 0, walked = 0, bob = 0;
+    let lastX = me.current.x, lastZ = me.current.z;
     const loop = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
@@ -182,8 +157,10 @@ export function HomeWalk({ placed, doors, wall, floor, accent, floorStyle, start
       // Held buttons.
       if (hold.current.turn) m.yaw += hold.current.turn * dt * 1.6;
       if (hold.current.move) {
+        const g = grids.current.get(m.level) ?? null;
+        const ok = (x: number, z: number) => navFree(g, { x, z });
         const nx = m.x - Math.sin(m.yaw) * hold.current.move * SPEED * dt, nz = m.z - Math.cos(m.yaw) * hold.current.move * SPEED * dt;
-        if (allowed(nx, nz)) { m.x = nx; m.z = nz; } else if (allowed(nx, m.z)) m.x = nx; else if (allowed(m.x, nz)) m.z = nz;
+        if (ok(nx, nz)) { m.x = nx; m.z = nz; } else if (ok(nx, m.z)) m.x = nx; else if (ok(m.x, nz)) m.z = nz;
       }
       // Follow the current route.
       const target = path.current[0];
@@ -202,23 +179,28 @@ export function HomeWalk({ placed, doors, wall, floor, accent, floorStyle, start
           m.yaw += (target.look ?? 0) * dt;
           target.pause -= dt;
           if (target.pause <= 0) path.current.shift();
+        } else if (target.face !== undefined) {
+          // Turn on the spot to look across the room.
+          let dy = target.face - m.yaw;
+          dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+          m.yaw += dy * Math.min(1, dt * 3);
+          if (Math.abs(dy) < 0.02) path.current.shift();
         } else {
           const dx = target.x - m.x, dz = target.z - m.z, dist = Math.hypot(dx, dz);
           const want = Math.atan2(-dx, -dz);
           let dy = want - m.yaw;
           dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-          m.yaw += dy * Math.min(1, dt * 4);
-          const step = Math.min(dist, SPEED * dt);
-          if (dist < 0.05) path.current.shift();
-          else {
-            const nx = m.x + (dx / dist) * step, nz = m.z + (dz / dist) * step;
-            if (allowed(nx, nz)) { m.x = nx; m.z = nz; } else path.current.shift();
-          }
+          m.yaw += dy * Math.min(1, dt * 3.2);
+          // Slow down for sharp turns so the camera never swings through furniture.
+          const step = Math.min(dist, SPEED * dt * (Math.abs(dy) > 0.9 ? 0.35 : 1));
+          if (dist < 0.06) path.current.shift();
+          else { m.x += (dx / dist) * step; m.z += (dz / dist) * step; }
         }
         if (!path.current.length && tourDone.current) { const f = tourDone.current; tourDone.current = null; f(); }
       }
       // Gentle head-bob while walking; settles when standing still.
-      const moved = Math.hypot(m.x - camera.position.x, m.z - camera.position.z);
+      const moved = Math.hypot(m.x - lastX, m.z - lastZ);
+      lastX = m.x; lastZ = m.z;
       walked += moved;
       bob += ((moved > 0.0005 ? 1 : 0) - bob) * Math.min(1, dt * 6);
       // Ease the eye height to the current floor (a smooth climb between floors).
@@ -226,15 +208,15 @@ export function HomeWalk({ placed, doors, wall, floor, accent, floorStyle, start
       m.y += (wantY - m.y) * Math.min(1, dt * 1.6);
       if (Math.abs(wantY - m.y) < 0.01) { m.y = wantY; m.from = m.level; }
       for (const [L, g] of levelGroups.current) g.visible = L === m.level || L === m.from;
-      camera.position.set(m.x, m.y + EYE + Math.sin(walked * 7.5) * 0.018 * bob, m.z);
+      camera.position.set(m.x, m.y + EYE + Math.sin(walked * 7.5) * 0.016 * bob, m.z);
       sky.position.set(m.x, m.y, m.z);
       camera.rotation.set(m.pitch, m.yaw, 0, "YXZ");
       renderer.render(scene, camera);
       if (now - lastReport > 200) {
         lastReport = now;
-        const r = roomAt(m.x, m.z);
-        latest.current.onWhere?.(m.x, m.z, m.yaw, r?.room.id ?? null);
-        setHere(r?.room.name ?? null);
+        const rid = navRoomAt(grids.current.get(m.level) ?? null, { x: m.x, z: m.z });
+        latest.current.onWhere?.(m.x, m.z, m.yaw, rid, m.level);
+        setHere(rid ? latest.current.rooms.find((r) => r.id === rid)?.name ?? null : null);
         setPose({ x: m.x, z: m.z, yaw: m.yaw });
       }
       raf = requestAnimationFrame(loop);
@@ -275,107 +257,154 @@ export function HomeWalk({ placed, doors, wall, floor, accent, floorStyle, start
     for (const g of lamps.current.glows) g.emissiveIntensity = day ? 0.6 : 2.4;
   }
 
-  // Build every room at its plan position.
-  const key = JSON.stringify([placed.map((p) => [p.room, p.x0, p.z0]), doors, wall, floor, accent, floorStyle]);
+  // Build every floor from its plan, and where a walker may stand on it.
+  const key = JSON.stringify([plans, rooms.map((r) => [r.id, r.loop, r.items, r.finish, r.height, r.type, r.level, r.origin]), wall, floor, accent, floorStyle, tileHeight, tilesKey]);
+  const inputs = useRef({ wall, floor, accent, floorStyle, tileHeight, levels, startRoom });
+  inputs.current = { wall, floor, accent, floorStyle, tileHeight, levels, startRoom };
+  const moodFn = useRef(applyMood);
+  moodFn.current = applyMood;
   useEffect(() => {
     const t = T.current;
     if (!t) return;
-    const { placed: pl, doors: ds } = latest.current;
+    const { rooms: rs, plans: ps } = latest.current;
+    const { wall, floor, accent, floorStyle, tileHeight, levels, startRoom } = inputs.current;
     const bag: Bag = [];
     const lights: THREE.PointLight[] = [];
     const glows: THREE.MeshStandardMaterial[] = [];
     levelGroups.current = new Map();
-    for (const L of new Set(pl.map((p) => p.level))) {
+    grids.current = new Map();
+    let fitDone = false;
+    for (const L of levels) {
+      const plan = ps[String(L)];
+      if (!plan) continue;
+      const here = rs.filter((r) => levelOfRoom(r) === L);
       const lg = new THREE.Group();
       lg.position.y = L * LEVEL_H;
       levelGroups.current.set(L, lg);
       t.root.add(lg);
-    }
-    for (const p of pl) {
-      const g = new THREE.Group();
-      const c = centre(p);
-      g.position.set(c.x, 0, c.z);
-      buildRoom(g, p.room, { wall, floor, accent, floorStyle, doors: roomDoors(p, ds), walk: true, shared: sharedSides(p, pl) }, bag);
-      const lamp = new THREE.PointLight(0xffe2b8, 5, 0, 2);
-      lamp.position.set(0, p.room.height - 0.3, 0);
-      g.add(lamp);
-      lights.push(lamp);
-      // Recessed downlights in a grid on the gypsum ceiling (they glow brighter in the evening).
-      const { width: rw, length: rl, height: rh } = p.room;
+      const built = buildFloor(lg, { plan, rooms: here, mode: "walk", wall, floor, accent, floorStyle, tileHeight }, bag);
+      grids.current.set(L, buildNav(plan, here));
       const glow = new THREE.MeshStandardMaterial({ color: "#ffffff", emissive: new THREE.Color("#ffe7c4"), emissiveIntensity: 0.6, roughness: 0.4 });
       const disc = new THREE.CircleGeometry(0.055, 20);
       bag.push(glow, disc);
       glows.push(glow);
-      const open = isOutdoor(p.room.type) || p.room.type === "stairs";
-      const nx = open ? 0 : Math.max(1, Math.round((rw - 0.6) / 1.3)), nz = Math.max(1, Math.round((rl - 0.6) / 1.3));
-      for (let ix = 0; ix < nx; ix++) for (let iz = 0; iz < nz; iz++) {
-        const d = new THREE.Mesh(disc, glow);
-        d.rotation.x = Math.PI / 2;
-        d.position.set(-rw / 2 + 0.3 + ((ix + 0.5) * (rw - 0.6)) / nx, rh - 0.005, -rl / 2 + 0.3 + ((iz + 0.5) * (rl - 0.6)) / nz);
-        g.add(d);
+      for (const l of built.lights) {
+        const lamp = new THREE.PointLight(0xffe2b8, 5, 0, 2);
+        lamp.position.set(l.x, l.y, l.z);
+        lg.add(lamp);
+        lights.push(lamp);
+        const r = here.find((x) => x.id === l.room);
+        if (!r) continue;
+        // Recessed downlights in a grid on the ceiling (they glow brighter in the evening).
+        const nx = Math.max(1, Math.round((r.width - 0.6) / 1.3)), nz = Math.max(1, Math.round((r.length - 0.6) / 1.3));
+        for (let ix = 0; ix < nx; ix++) for (let iz = 0; iz < nz; iz++) {
+          const d = new THREE.Mesh(disc, glow);
+          d.rotation.x = Math.PI / 2;
+          d.position.set(l.x - r.width / 2 + 0.3 + ((ix + 0.5) * (r.width - 0.6)) / nx, r.height - 0.005, l.z - r.length / 2 + 0.3 + ((iz + 0.5) * (r.length - 0.6)) / nz);
+          lg.add(d);
+        }
       }
-      levelGroups.current.get(p.level)!.add(g);
+      if (!fitDone) { const e = floorExtent(plan); fitSun(t.sun, e.cx, e.cz, e.span + 2); fitDone = true; }
     }
     lamps.current = { lights, glows };
-    applyMood(moodRef.current);
-    const xs = pl.flatMap((p) => [p.x0, p.x1]), zs = pl.flatMap((p) => [p.z0, p.z1]);
-    if (xs.length) fitSun(t.sun, (Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...zs) + Math.max(...zs)) / 2, Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) + 2);
-    // Keep the walker somewhere valid after the plan changes.
-    if (!allowed(me.current.x, me.current.z) && pl[0]) {
-      const p0 = pl.find((p) => p.level === me.current.level) ?? pl[0];
-      const c = centre(p0);
-      me.current.x = c.x; me.current.z = c.z; me.current.level = p0.level; me.current.y = p0.level * LEVEL_H;
-      setLv(p0.level);
+    moodFn.current(moodRef.current);
+    // Start (or stay) somewhere a person can stand.
+    const m = me.current;
+    if (!m.placed || !navFree(grids.current.get(m.level) ?? null, { x: m.x, z: m.z })) {
+      const start = (m.placed ? rs.find((r) => levelOfRoom(r) === m.level && r.loop?.length) : startRoom) ?? rs.find((r) => r.loop?.length);
+      if (start) {
+        const L = levelOfRoom(start);
+        const g = grids.current.get(L);
+        const v = g ? cornerView(g, start.id) : null;
+        const p = v?.p ?? (g ? viewpoint(g, start.id) : null);
+        if (p) { m.x = p.x; m.z = p.z; if (v) { m.yaw = v.yaw; m.pitch = -0.12; } m.level = L; m.y = L * LEVEL_H; m.from = L; m.placed = true; setLv(L); }
+      }
     }
     return () => {
       t.root.clear();
       bag.forEach((b) => b.dispose());
       lights.forEach((l) => l.dispose());
     };
-  }, [key, wall, floor, accent, floorStyle, tilesKey]);
+  }, [key]);
 
-  useEffect(() => { applyMood(mood); }, [mood]);
+  useEffect(() => { moodFn.current(mood); }, [mood]);
 
-  const goTo = (p: PlacedRoom) => {
-    const c = centre(p);
-    path.current = p.level === me.current.level ? route(c.x, c.z) : [...toConnector(), { x: c.x, z: c.z, climb: p.level }];
+  /** Steps from where the walker is to a room (climbing stairs when it is on another floor). */
+  const stepsTo = (roomId: string, from: { x: number; z: number; level: number }): Step[] => {
+    const r = latest.current.rooms.find((x) => x.id === roomId);
+    if (!r) return [];
+    const L = levelOfRoom(r);
+    const target = spotIn(roomId, L);
+    if (!target) return [];
+    if (L === from.level) return route(target, L, from);
+    const steps: Step[] = [];
+    const connA = connectorOn(from.level), connB = connectorOn(L);
+    const a = connA ? spotIn(connA.id, from.level) : null;
+    if (a) steps.push(...route(a, from.level, from));
+    const b = connB ? spotIn(connB.id, L) ?? target : target;
+    steps.push({ x: b.x, z: b.z, climb: L }, { x: b.x, z: b.z, pause: 0.8, look: 0.5 });
+    steps.push(...route(target, L, b));
+    return steps;
   };
-  /** Walk to the stairs or elevator on this floor, when there is one. */
-  const toConnector = () => {
-    const conn = placed.find((p) => p.level === me.current.level && isConnector(p.room.type));
-    if (!conn || roomAt(me.current.x, me.current.z)?.room.id === conn.room.id) return [];
-    const c = centre(conn);
-    return route(c.x, c.z);
+  /** Walk to a room and stop where it looks best (a corner, facing across the room). */
+  const goTo = (id: string) => {
+    const r = latest.current.rooms.find((x) => x.id === id);
+    const m = me.current;
+    const L = r ? levelOfRoom(r) : m.level;
+    const g = grid(L);
+    const v = g ? cornerView(g, id, L === m.level ? { x: m.x, z: m.z } : undefined) : null;
+    if (v && L === m.level) { path.current = [...route(v.p, L), { x: v.p.x, z: v.p.z, face: v.yaw }]; return; }
+    const steps = stepsTo(id, { x: m.x, z: m.z, level: m.level });
+    if (v && steps.length) {
+      const end = steps[steps.length - 1];
+      steps.push(...route(v.p, L, { x: end.x, z: end.z }), { x: v.p.x, z: v.p.z, face: v.yaw });
+    }
+    path.current = steps;
   };
-  const levels = [...new Set(placed.map((p) => p.level))].sort((a, b) => a - b);
   const goLevel = (dir: 1 | -1) => {
     const i = levels.indexOf(me.current.level) + dir;
     const L = levels[i];
     if (L === undefined) return;
-    const here = placed.filter((p) => p.level === L);
-    const target = here.find((p) => isConnector(p.room.type)) ?? here[0];
-    if (!target) return;
-    const c = centre(target);
-    path.current = [...toConnector(), { x: c.x, z: c.z, climb: L }];
+    const target = connectorOn(L) ?? rooms.find((r) => levelOfRoom(r) === L && r.loop?.length);
+    if (target) goTo(target.id);
   };
 
+  /** Visiting order: each floor's rooms room-by-room through doorways, floors joined at the stairs. */
   const tourSteps = () => {
-    const first = roomAt(me.current.x, me.current.z) ?? placed.find((p) => p.level === me.current.level) ?? placed[0];
-    if (!first) return [];
-    const order = homeTour(placed, doors, first.room.id);
-    const steps: typeof path.current = [];
-    let at = { x: me.current.x, z: me.current.z, level: me.current.level };
-    const saved = { ...me.current };
-    for (const id of order) {
-      const p = placed.find((x) => x.room.id === id)!;
-      const c = centre(p);
-      me.current.x = at.x; me.current.z = at.z; me.current.level = at.level;
-      if (p.level !== at.level) steps.push({ x: c.x, z: c.z, climb: p.level }, { x: c.x, z: c.z, pause: 1.2, look: 0.6 });
-      else if (id !== order[0] || Math.hypot(c.x - at.x, c.z - at.z) > 0.1) steps.push(...route(c.x, c.z));
-      steps.push({ x: c.x, z: c.z, pause: 2.2, look: 1.4 });
-      at = { ...c, level: p.level };
+    const m = me.current;
+    const startRid = navRoomAt(grid(), { x: m.x, z: m.z });
+    const order: string[] = [];
+    const floorsInOrder = [m.level, ...levels.filter((L) => L !== m.level)];
+    for (const L of floorsInOrder) {
+      const plan = plans[String(L)];
+      if (!plan) continue;
+      const here = rooms.filter((r) => levelOfRoom(r) === L && r.loop?.length);
+      const doors = planDoors(plan, here, L);
+      const first = L === m.level && startRid ? startRid : connectorOn(L)?.id ?? here[0]?.id;
+      if (!first) continue;
+      const seen = new Set([first]);
+      const seq = [first];
+      const visit = (id: string) => {
+        for (const d of doors) {
+          const next = d.a === id ? d.b : d.b === id ? d.a : null;
+          if (next && !seen.has(next)) { seen.add(next); seq.push(next); visit(next); }
+        }
+      };
+      visit(first);
+      for (const r of here) if (!seen.has(r.id)) seq.push(r.id);
+      order.push(...seq);
     }
-    Object.assign(me.current, saved);
+    const steps: Step[] = [];
+    let at = { x: m.x, z: m.z, level: m.level };
+    for (const id of order) {
+      const r = rooms.find((x) => x.id === id);
+      if (!r) continue;
+      const L = levelOfRoom(r);
+      const s = stepsTo(id, at);
+      steps.push(...s, ...(spotIn(id, L) ? [{ ...spotIn(id, L)!, pause: 2.4, look: 1.3 }] : []));
+      const p = spotIn(id, L);
+      if (p) at = { x: p.x, z: p.z, level: L };
+    }
     return steps;
   };
 
@@ -435,17 +464,16 @@ export function HomeWalk({ placed, doors, wall, floor, accent, floorStyle, start
     const r = canvas.getBoundingClientRect();
     t.ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), t.camera);
     const p = new THREE.Vector3();
-    if (t.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -me.current.level * LEVEL_H), p) && roomAt(p.x, p.z)) {
-      const room = roomAt(p.x, p.z)!;
-      const m = 0.3;
-      path.current = route(Math.max(room.x0 + m, Math.min(room.x1 - m, p.x)), Math.max(room.z0 + m, Math.min(room.z1 - m, p.z)));
+    if (t.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -me.current.level * LEVEL_H), p) && navRoomAt(grid(), { x: p.x, z: p.z })) {
+      path.current = route({ x: p.x, z: p.z });
     }
   };
 
   const scope = useShortcutScope("home-walk");
   const step = (dir: number) => {
     const m = me.current;
-    path.current = [{ x: m.x - Math.sin(m.yaw) * 0.45 * dir, z: m.z - Math.cos(m.yaw) * 0.45 * dir }];
+    const nx = m.x - Math.sin(m.yaw) * 0.45 * dir, nz = m.z - Math.cos(m.yaw) * 0.45 * dir;
+    if (allowed(nx, nz)) path.current = [{ x: nx, z: nz }];
   };
   useAppShortcut(["up", "w"], () => step(1), { scope });
   useAppShortcut(["down", "s"], () => step(-1), { scope });
@@ -469,11 +497,14 @@ export function HomeWalk({ placed, doors, wall, floor, accent, floorStyle, start
   );
   const stop = (e: ReactPointerEvent) => e.stopPropagation();
 
-  // Mini-map extents.
-  const onFloor = placed.filter((p) => p.level === lv);
-  const xs = onFloor.flatMap((p) => [p.x0, p.x1]), zs = onFloor.flatMap((p) => [p.z0, p.z1]);
-  const mx0 = Math.min(...xs, 0) - 0.3, mz0 = Math.min(...zs, 0) - 0.3;
-  const mw = Math.max(...xs, 1) - mx0 + 0.3, mh = Math.max(...zs, 1) - mz0 + 0.3;
+  // Mini-map of the current floor.
+  const mplan = plans[String(lv)];
+  const mnodes = mplan ? nodeMap(mplan) : new Map();
+  const onFloor = rooms.filter((r) => levelOfRoom(r) === lv && r.loop?.length && r.loop.every((id) => mnodes.has(id)));
+  const ext = mplan ? floorExtent(mplan) : { x0: 0, z0: 0, x1: 1, z1: 1 };
+  const mx0 = ext.x0 - 0.3, mz0 = ext.z0 - 0.3, mw = ext.x1 - ext.x0 + 0.6, mh = ext.z1 - ext.z0 + 0.6;
+  const mdoors = mplan ? planDoors(mplan, onFloor, lv) : [];
+  const walkable = rooms.filter((r) => r.loop?.length && plans[String(levelOfRoom(r))]);
   const glass = "bg-black/35 text-white backdrop-blur-md border border-white/15";
 
   return (
@@ -521,12 +552,12 @@ export function HomeWalk({ placed, doors, wall, floor, accent, floorStyle, start
             </button>
           </div>
           {/* Mini map */}
-          {placed.length > 0 && (
+          {onFloor.length > 0 && (
             <svg viewBox={`${mx0} ${mz0} ${mw} ${mh}`} className={cn("pointer-events-none absolute bottom-3 end-3 w-28 rounded-xl p-1.5 sm:w-36", glass, touring && "bottom-[11%]")} role="img" aria-label={tx("map")}>
-              {onFloor.map((p) => (
-                <rect key={p.room.id} x={p.x0} y={p.z0} width={p.x1 - p.x0} height={p.z1 - p.z0} fill={p.room.name === here ? "rgba(255,255,255,0.35)" : "rgba(255,255,255,0.12)"} stroke="rgba(255,255,255,0.7)" strokeWidth={0.06} />
+              {onFloor.map((r) => (
+                <polygon key={r.id} points={r.loop!.map((id) => `${mnodes.get(id)!.x},${mnodes.get(id)!.z}`).join(" ")} fill={r.name === here ? "rgba(255,255,255,0.35)" : "rgba(255,255,255,0.12)"} stroke="rgba(255,255,255,0.7)" strokeWidth={0.06} />
               ))}
-              {doors.filter((d) => onFloor.some((p) => p.room.id === d.a)).map((d, i) => <circle key={i} cx={d.x} cy={d.z} r={0.18} fill="#fbbf24" />)}
+              {mdoors.filter((d) => !d.open).map((d, i) => <circle key={i} cx={d.c.x} cy={d.c.z} r={0.18} fill="#fbbf24" />)}
               <g transform={`translate(${pose.x} ${pose.z}) rotate(${(-pose.yaw * 180) / Math.PI})`}>
                 <path d="M0 -0.55 L0.32 0.3 L0 0.12 L-0.32 0.3 Z" fill="#f97316" stroke="white" strokeWidth={0.05} />
               </g>
@@ -534,7 +565,7 @@ export function HomeWalk({ placed, doors, wall, floor, accent, floorStyle, start
           )}
           {levels.length > 1 && (
             <div className={cn("absolute start-3 top-14 flex flex-col items-start gap-1.5", touring && "opacity-0")} onPointerDown={stop}>
-              <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", glass)}>{floorName(lv, placed.map((p) => p.room), lang)}</span>
+              <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", glass)}>{floorName(lv, rooms, lang)}</span>
               <button type="button" disabled={lv === levels[levels.length - 1] || touring} onClick={() => goLevel(1)} className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-hidden", glass)}><ArrowUpToLine className="size-3.5" /> {tx("up")}</button>
               <button type="button" disabled={lv === levels[0] || touring} onClick={() => goLevel(-1)} className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-hidden", glass)}><ArrowDownToLine className="size-3.5" /> {tx("down")}</button>
             </div>
@@ -569,13 +600,13 @@ export function HomeWalk({ placed, doors, wall, floor, accent, floorStyle, start
           </Button>
         )}
         <span className="mx-1 h-5 w-px bg-border" aria-hidden="true" />
-        {placed.map((p) => (
-          <Button key={p.room.id} size="sm" variant="ghost" disabled={touring} onClick={() => goTo(p)}>{tx("go")} {p.room.name}{levels.length > 1 ? ` · ${floorName(p.level, placed.map((x) => x.room), lang)}` : ""}</Button>
+        {walkable.map((r) => (
+          <Button key={r.id} size="sm" variant="ghost" disabled={touring} onClick={() => goTo(r.id)}>{tx("go")} {r.name}{levels.length > 1 ? ` · ${floorName(levelOfRoom(r), rooms, lang)}` : ""}</Button>
         ))}
       </div>
       {note && <p role="status" className="text-sm text-muted-foreground">{note}</p>}
-      {doors.length === 0 && placed.length > 1 && <p className="text-sm text-muted-foreground">{tx("alone")}</p>}
-      <p className="text-xs text-muted-foreground">{tx("hint")}</p>
+      {mdoors.length === 0 && onFloor.length > 1 && <p className="text-sm text-muted-foreground">{tx("alone")}</p>}
+      <p className="text-xs text-muted-foreground">{tx("hint")} · {tx("route")}</p>
     </div>
   );
 }

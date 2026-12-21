@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { LayoutTemplate, RotateCw, Search, Store, Trash2 } from "lucide-react";
+import { Fold } from "@/components/nook/fold";
+import { LayoutTemplate, RotateCw, Search, Sofa, Store, Trash2 } from "lucide-react";
 import { ItemThumb } from "@/components/nook/thumb";
 import { openCatalog } from "@/lib/nook-ui";
 import { Button } from "@/components/ui/button";
@@ -76,18 +77,11 @@ export function FurniturePanel({ room, selectedId, onSelect, onItems, onAdd }: P
   };
 
   return (
-    <section aria-labelledby="furn-title" className="space-y-4 rounded-xl border bg-card p-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h3 id="furn-title" className="font-display text-xl">{tx("title")}</h3>
-          <p className="mt-1 max-w-prose text-sm text-muted-foreground">{tx("hint")}</p>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          <Button size="sm" onClick={() => openCatalog({ section: GROUP_SECTIONS[group][0] ?? "furniture" })}><Store className="size-4" /> {pick(lang, ["Browse the catalogue", "تصفح الكتالوج"])}</Button>
-          <Button size="sm" variant="outline" onClick={resetLayout}><LayoutTemplate className="size-4" /> {tx("layout")}</Button>
-        </div>
+    <Fold id="furn" titleId="furn-title" icon={Sofa} title={tx("title")} hint={tx("hint")}>
+      <div className="flex flex-wrap gap-1.5">
+        <Button size="sm" onClick={() => openCatalog({ section: GROUP_SECTIONS[group][0] ?? "furniture" })}><Store className="size-4" /> {pick(lang, ["Browse the catalogue", "تصفح الكتالوج"])}</Button>
+        <Button size="sm" variant="outline" onClick={resetLayout}><LayoutTemplate className="size-4" /> {tx("layout")}</Button>
       </div>
-
       <label className="relative block">
         <span className="sr-only">{tx("search")}</span>
         <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -181,6 +175,6 @@ export function FurniturePanel({ room, selectedId, onSelect, onItems, onAdd }: P
           </ul>
         )}
       </div>
-    </section>
+    </Fold>
   );
 }

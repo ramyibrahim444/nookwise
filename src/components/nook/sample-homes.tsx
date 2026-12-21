@@ -7,9 +7,10 @@ import { useConfirm } from "@/hooks/use-confirm";
 import { pick } from "@/lib/nook-catalog";
 import { useLang, useNook } from "@/lib/nook-store";
 import { SAMPLE_HOMES, homeArea, sampleRooms, schematicSvg } from "@/lib/sample-homes";
+import { layoutRooms } from "@/lib/fp-rooms";
 
 /** "Start from a sample apartment": typical layouts with a schematic preview. */
-export function SampleHomes() {
+export function SampleHomes({ onLoaded }: { onLoaded?: () => void } = {}) {
   const lang = useLang();
   const update = useNook((s) => s.update);
   const confirm = useConfirm();
@@ -23,8 +24,10 @@ export function SampleHomes() {
       confirmLabel: pick(lang, ["Use this layout", "استخدم هذا التوزيع"]), cancelLabel: pick(lang, ["Cancel", "إلغاء"]),
     });
     if (!ok) return;
-    update((d) => ({ ...d, rooms: sampleRooms(h, lang) }));
+    const res = layoutRooms(sampleRooms(h, lang), lang, { sample: true, freshItems: true });
+    update((d) => ({ ...d, rooms: res.rooms, plans: res.plans, views: [], activeView: undefined, started: true }));
     setOpen(false);
+    onLoaded?.();
     toast.success(pick(lang, [`Loaded: ${h.name[0]}`, `تم التحميل: ${h.name[1]}`]));
   };
   return (

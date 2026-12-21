@@ -4,10 +4,11 @@ import { defaultItems, type Bi, type RoomType } from "@/lib/nook-catalog";
 import type { Room } from "@/lib/nook-data";
 import type { UnitDefaults } from "@/lib/market-data";
 
-export type UnitType = "apartment" | "penthouse" | "villa" | "twin" | "town" | "ivilla";
+export type UnitType = "apartment" | "duplex" | "penthouse" | "villa" | "twin" | "town" | "ivilla";
 
 export const UNIT_TYPES: { id: UnitType; label: Bi; hint: Bi }[] = [
   { id: "apartment", label: ["Apartment", "شقة"], hint: ["One floor: reception, bedrooms, kitchen, bathrooms, balcony.", "دور واحد: ريسبشن وغرف نوم ومطبخ وحمامات وبلكونة."] },
+  { id: "duplex", label: ["Duplex", "دوبلكس"], hint: ["Two floors inside one apartment joined by an internal staircase; roof optional.", "دورين داخل شقة واحدة بينهم سلم داخلي؛ الروف اختياري."] },
   { id: "penthouse", label: ["Penthouse", "بنتهاوس"], hint: ["Top floor plus a roof terrace, reached by internal stairs.", "الدور الأخير مع روف يوصل له سلم داخلي."] },
   { id: "villa", label: ["Villa", "فيلا"], hint: ["Ground and first floors, garden, roof, stairs; elevator optional.", "أرضي وأول وحديقة وروف وسلم؛ المصعد اختياري."] },
   { id: "twin", label: ["Twin house", "توين هاوس"], hint: ["Two floors sharing one wall with the twin; garden and roof.", "دوران بحائط مشترك مع الوحدة التوأم؛ حديقة وروف."] },
@@ -17,6 +18,7 @@ export const UNIT_TYPES: { id: UnitType; label: Bi; hint: Bi }[] = [
 
 export const UNIT_DEFAULTS: Record<UnitType, UnitDefaults> = {
   apartment: { bedrooms: 2, bathrooms: 1, levels: 1, garden: false, roof: false, stairs: false, elevator: false, maid: false, laundry: false, dressing: false, balconies: 1 },
+  duplex: { bedrooms: 3, bathrooms: 3, levels: 2, garden: false, roof: false, stairs: true, elevator: false, maid: false, laundry: true, dressing: false, balconies: 2 },
   penthouse: { bedrooms: 3, bathrooms: 2, levels: 2, garden: false, roof: true, stairs: true, elevator: false, maid: false, laundry: true, dressing: true, balconies: 0 },
   villa: { bedrooms: 4, bathrooms: 4, levels: 2, garden: true, roof: true, stairs: true, elevator: false, maid: true, laundry: true, dressing: true, balconies: 2 },
   twin: { bedrooms: 4, bathrooms: 3, levels: 2, garden: true, roof: true, stairs: true, elevator: false, maid: true, laundry: true, dressing: true, balconies: 1 },
@@ -33,7 +35,7 @@ export function floorName(n: number, rooms: Pick<Room, "level" | "type">[], lang
   return n > 0 && here.some((r) => r.type === "roof") && here.every((r) => ROOFISH.has(r.type)) ? levelLabel(3, lang) : levelLabel(n, lang);
 }
 
-const NAMES: Record<string, Bi> = {
+export const ROOM_NAMES: Record<string, Bi> = {
   living: ["Reception", "الريسبشن"], dining: ["Dining", "السفرة"], kitchen: ["Kitchen", "المطبخ"], master: ["Master bedroom", "غرفة النوم الرئيسية"],
   bedroom: ["Bedroom", "غرفة نوم"], masterBath: ["Master bathroom", "حمام الماستر"], bath: ["Bathroom", "حمام"], guestWc: ["Guest bathroom", "حمام الضيوف"],
   balcony: ["Balcony", "بلكونة"], garden: ["Garden", "الحديقة"], roof: ["Roof terrace", "الروف"], stairs: ["Stairs", "السلم"], elevator: ["Elevator", "المصعد"],
@@ -53,7 +55,7 @@ const rid = () => `r${Date.now().toString(36)}${(n++).toString(36)}`;
 /** Rooms for a unit type with the chosen counts; rooms carry their floor (level). */
 export function buildUnit(type: UnitType, o: UnitDefaults, lang: "en" | "ar"): Room[] {
   const big = type !== "apartment";
-  const L = (k: string, i?: number) => (i ? `${NAMES[k][lang === "ar" ? 1 : 0]} ${i}` : NAMES[k][lang === "ar" ? 1 : 0]);
+  const L = (k: string, i?: number) => (i ? `${ROOM_NAMES[k][lang === "ar" ? 1 : 0]} ${i}` : ROOM_NAMES[k][lang === "ar" ? 1 : 0]);
   const rooms: Room[] = [];
   const add = (t: RoomType, name: string, level: number, height = 2.8) => {
     const [w, l] = (big ? BIG[t] : undefined) ?? SIZE[t] ?? [3, 3.5];
@@ -72,7 +74,8 @@ export function buildUnit(type: UnitType, o: UnitDefaults, lang: "en" | "ar"): R
   // Bedrooms and bathrooms.
   for (let i = 0; i < Math.max(0, o.bedrooms); i++) add("bedroom", i === 0 ? L("master") : L("bedroom", i + 1), sleep);
   const baths = Math.max(0, o.bathrooms - (levels > 1 && type !== "penthouse" ? 1 : 0));
-  for (let i = 0; i < baths; i++) add("bathroom", i === 0 && o.bedrooms > 1 ? L("masterBath") : L("bath", baths > 1 ? i + 1 : undefined), sleep);
+  // "Master bathroom" only when there is another bathroom besides it.
+  for (let i = 0; i < baths; i++) add("bathroom", i === 0 && o.bedrooms > 1 && baths > 1 ? L("masterBath") : L("bath", baths > 1 ? i + 1 : undefined), sleep);
   if (o.dressing) add("dressing", L("dressing"), sleep);
   for (let i = 0; i < Math.max(0, o.balconies); i++) add("balcony", L("balcony", o.balconies > 1 ? i + 1 : undefined), sleep);
   // Roof on the top floor (a floor of its own for two-floor houses).

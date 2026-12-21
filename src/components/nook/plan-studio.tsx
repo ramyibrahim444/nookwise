@@ -1,24 +1,27 @@
 import { useMemo, useRef, useState } from "react";
-import * as XLSX from "xlsx";
-import { ChevronDown, FileSpreadsheet, Lightbulb, Lock, MessageSquare, Sparkles } from "lucide-react";
+import { Calculator, ChevronDown, FileSpreadsheet, Lightbulb, Lock, MessageSquare, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ProLinks } from "@/components/nook/pro-links";
+import { useMarket } from "@/lib/market-store";
+import { allProducts } from "@/lib/nook-products";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PdfExportButton } from "@/components/pdf-export-button";
 import { ChoicesCard } from "@/components/nook/choices-wizard";
-import { BudgetCard } from "@/components/nook/budget-card";
 import { AiDock, type DockPrompt } from "@/components/nook/ai-dock";
 import { AI_LIVE, type DockActions } from "@/lib/nook-ai";
 import { useDock } from "@/lib/nook-dock";
 import { planRules } from "@/lib/nook-guide";
 import { useChoiceTx } from "@/lib/nook-choice-tx";
-import { catalogItem, pick, roomTypeLabel } from "@/lib/nook-catalog";
-import { finishLines, provider, surfaceLabel } from "@/lib/nook-brands";
-import { BUDGET_SPLIT, DEFAULT_ANSWERS, PLAN, QUESTIONS, answerLabel, budgetOf, computeQty, isSkipped, stepMaterials } from "@/lib/nook-plan";
+import { pick } from "@/lib/nook-catalog";
+import { DEFAULT_ANSWERS, PLAN, computeQty, isSkipped, stepMaterials } from "@/lib/nook-plan";
+import { projectGeo } from "@/lib/fp-quantities";
+import { buildEstimate, fmtEGP } from "@/lib/estimate";
+import { exportEstimateXlsx } from "@/lib/estimate-xlsx";
+import { resolvePricing } from "@/lib/pricing-config";
 import { useNook, useT } from "@/lib/nook-store";
 import { useUi } from "@/lib/nook-ui";
 import { cn } from "@/lib/utils";
@@ -34,34 +37,27 @@ const PLAN_PROMPTS: DockPrompt[] = [
 
 const PX = {
   semi: ["Usually done already in a semi-finished flat. Don't assume it's sound: inspect and test it, fix defects or leaks, and list anything to redo in your bill of quantities.", "غالبًا منفذة في الشقة نصف التشطيب. لا تفترض سلامتها: افحصها واختبرها، عالج العيوب أو التسريب، وحدد في المقايسة ما يحتاج إعادة تنفيذ."],
-  unit: ["Unit", "الوحدة"],
-  furn: ["Furniture, fixtures & appliances", "الأثاث والتجهيزات والأجهزة"],
-  furnHint: ["From the items you placed in your rooms.", "من القطع التي أضفتها في غرفك."],
-  item: ["Item", "القطعة"],
-  count: ["Count", "العدد"],
-  rooms: ["Rooms", "الغرف"],
-  none: ["No items placed yet — add furniture and fixtures in Rooms & 3D.", "لم تُضف قطع بعد — أضف الأثاث والتجهيزات من الغرف والعرض ثلاثي الأبعاد."],
-  choices: ["Choices", "الاختيارات"],
-  question: ["Question", "السؤال"],
-  answer: ["Answer", "الإجابة"],
   est: ["Quantities are planning estimates from your measurements; confirm with your finishing office or workers before ordering.", "الكميات تقديرات تخطيطية من قياساتك؛ أكّدها مع مكتب التشطيب أو الصنايعي قبل الطلب."],
+  estTitle: ["Preliminary estimate", "مقايسة مبدئية"],
+  estLine: ["≈ {t} · {m} per m² — prices, purchase list and hidden costs are in the estimate.", "≈ {t} · {m} للمتر — الأسعار وقائمة المشتريات والمصاريف الخفية في المقايسة."],
+  estOpen: ["Open the estimate", "افتح المقايسة"],
 } as const;
 
-export function PlanStudio({ onConsult }: { onConsult: (topic: string) => void }) {
-  const { rooms, done, update, lang, answers } = useNook();
+export function PlanStudio({ onConsult, onOpenEstimate }: { onConsult: (topic: string) => void; onOpenEstimate?: () => void }) {
+  const { rooms, done, update, lang, answers, plans, mode, pricing } = useNook();
   const t = useT();
   const setUi = useUi((s) => s.set);
   const ctx = useChoiceTx();
   const px = (k: keyof typeof PX) => pick(lang, PX[k]);
   const [open, setOpen] = useState<string | null>(PLAN[0].id);
   const tableRef = useRef<HTMLDivElement>(null);
-  const q = useMemo(() => (answers ? computeQty(rooms, answers) : null), [rooms, answers]);
+  const geo = useMemo(() => projectGeo(rooms, plans), [rooms, plans]);
+  const q = useMemo(() => (answers ? computeQty(rooms, answers, geo) : null), [rooms, answers, geo]);
 
   const all = PLAN.flatMap((s) => s.milestones.map((_, i) => mKey(s.id, i)));
   const doneCount = all.filter((k) => done[k]).length;
   const pct = Math.round((doneCount / all.length) * 100);
   const toggle = (k: string, v: boolean) => update((d) => ({ ...d, done: { ...d.done, [k]: v } }));
-  const sep = lang === "ar" ? "، " : ", ";
 
   const rows = answers && q
     ? PLAN.flatMap((s, si) => stepMaterials(s, answers, q).map(({ m, qty }) => ({
@@ -69,61 +65,21 @@ export function PlanStudio({ onConsult }: { onConsult: (topic: string) => void }
       })))
     : [];
 
-  const furniture = useMemo(() => {
-    const map = new Map<string, { count: number; rooms: Set<string> }>();
-    for (const r of rooms) for (const it of r.items) {
-      const key = `${it.kind}@${it.brand ?? ""}`;
-      const e = map.get(key) ?? { count: 0, rooms: new Set<string>() };
-      e.count += 1; e.rooms.add(r.name);
-      map.set(key, e);
-    }
-    return [...map.entries()].flatMap(([key, e]) => {
-      const [kind, brand] = key.split("@");
-      const c = catalogItem(kind);
-      const b = provider(brand);
-      return c ? [{ kind: key, label: pick(lang, c.label), count: e.count, rooms: [...e.rooms].join(sep), buy: b ? pick(lang, b.name) : pick(lang, c.buy) }] : [];
-    });
-  }, [rooms, lang, sep]);
   const custom = useNook((st) => st.custom);
-  const finishes = useMemo(() => finishLines(rooms, lang, (id) => custom.find((c) => c.id === id)?.name), [rooms, lang, custom]);
-  const fmtE = (n: number | null) => (n === null ? "—" : Math.round(n).toLocaleString("en-US"));
-  const finLow = finishes.reduce((a, f) => a + (f.low ?? 0), 0), finHigh = finishes.reduce((a, f) => a + (f.high ?? 0), 0);
-  const FX = {
-    title: ["Finishes & brands", "التشطيبات والماركات"],
-    hint: ["Paint, floor and wall tiles you picked in the Rooms window, with quantities (+10% tiles waste) and rough 2026 prices.", "الدهانات والأرضيات وسيراميك الحوائط التي اخترتها في نافذة الغرف، بالكميات (+١٠٪ هالك للبلاط) وأسعار ٢٠٢٦ التقريبية."],
-    none: ["No brand finishes picked yet — choose them under Rooms → Surfaces & finishes.", "لم تختر تشطيبات بعد — اخترها من الغرف ← الأسطح والتشطيبات."],
-    room: ["Room", "الغرفة"], surface: ["Surface", "السطح"], brand: ["Brand", "الماركة"], product: ["Product", "المنتج"], shade: ["Shade", "اللون"],
-    area: ["Area m²", "المساحة م²"], qty: ["Quantity", "الكمية"], cost: ["Rough cost EGP", "التكلفة التقريبية ج.م"], total: ["Total (priced lines)", "الإجمالي (البنود المسعّرة)"],
-  } as const;
-  const fx = (k: keyof typeof FX) => pick(lang, FX[k]);
+  const mProducts = useMarket((st) => st.products);
+  const hiddenProducts = useMarket((st) => st.settings.hiddenProducts);
+  const est = useMemo(() => buildEstimate({
+    rooms, plans, answers, mode: mode === "expert" ? "expert" : "simple", pricing: resolvePricing(undefined, mode === "expert" ? pricing : undefined),
+    customProducts: allProducts(mProducts, hiddenProducts), tileName: (id) => custom.find((c) => c.id === id)?.name,
+  }), [rooms, plans, answers, mode, pricing, mProducts, hiddenProducts, custom]);
 
   const exportXlsx = () => {
     try {
-      const wb = XLSX.utils.book_new();
-      if (lang === "ar") wb.Workbook = { Views: [{ RTL: true }] };
-      if (answers) {
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(QUESTIONS.map((qq) => ({ [px("question")]: pick(lang, qq.q), [px("answer")]: answerLabel(answers, qq.key, lang) }))), px("choices"));
-        if (q) {
-          const b = budgetOf(q.floor, answers);
-          const ar = lang === "ar";
-          const budget = [
-            { [ar ? "البند" : "Item"]: ar ? "المساحة الصافية م²" : "Net floor area m²", [ar ? "من" : "From"]: Math.round(q.floor * 10) / 10, [ar ? "إلى" : "To"]: Math.round(q.floor * 10) / 10 },
-            { [ar ? "البند" : "Item"]: ar ? "سعر المتر (ج.م)" : "Per m² (EGP)", [ar ? "من" : "From"]: b.perM2.low, [ar ? "إلى" : "To"]: b.perM2.high ?? "" },
-            { [ar ? "البند" : "Item"]: ar ? "تقدير التشطيب (ج.م)" : "Finishing estimate (EGP)", [ar ? "من" : "From"]: Math.round(b.low), [ar ? "إلى" : "To"]: b.high === null ? "" : Math.round(b.high) },
-            { [ar ? "البند" : "Item"]: ar ? "مع احتياطي ١٠–١٥٪" : "With 10–15% contingency", [ar ? "من" : "From"]: Math.round(b.low + b.contLow), [ar ? "إلى" : "To"]: b.high === null ? "" : Math.round(b.high + b.contHigh) },
-            ...BUDGET_SPLIT.map((x) => ({ [ar ? "البند" : "Item"]: `${pick(lang, x.label)} (${x.low}–${x.high}%)`, [ar ? "من" : "From"]: Math.round((b.low * x.low) / 100), [ar ? "إلى" : "To"]: b.high === null ? "" : Math.round((b.high * x.high) / 100) })),
-          ];
-          XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(budget), ar ? "الميزانية" : "Budget");
-        }
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows.map((r) => ({ [t("plan.step")]: r.step, [t("plan.material")]: r.item, [t("plan.qty")]: r.qty, [px("unit")]: r.unit, [t("plan.basis")]: r.basis, [t("plan.buy")]: r.buy }))), t("plan.sheetMat"));
-      }
-      if (finishes.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(finishes.map((f) => ({ [fx("room")]: f.room, [fx("surface")]: surfaceLabel(f.surface, lang), [fx("brand")]: f.provider, [fx("product")]: f.product, [fx("shade")]: f.shade, [fx("area")]: f.area, [fx("qty")]: `${f.qty} ${f.unit}`, [fx("cost")]: f.low === null ? "" : `${Math.round(f.low)}–${Math.round(f.high!)}` }))), lang === "ar" ? "التشطيبات والماركات" : "Finishes & brands");
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(furniture.map((f) => ({ [px("item")]: f.label, [px("count")]: f.count, [px("rooms")]: f.rooms, [t("plan.buy")]: f.buy }))), lang === "ar" ? "الأثاث والأجهزة" : "Furniture & fixtures");
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(
-        PLAN.flatMap((s, si) => s.milestones.map((m, i) => ({ [t("plan.step")]: `${si + 1}. ${pick(lang, s.title)}`, [t("plan.milestone")]: pick(lang, m), [t("plan.done")]: done[mKey(s.id, i)] ? t("plan.yes") : t("plan.no") }))),
-      ), t("plan.sheetMs"));
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rooms.map((r) => ({ [t("plan.room")]: r.name, [lang === "ar" ? "النوع" : "Type"]: roomTypeLabel(r.type, lang), [`${t("space.width")} (m)`]: r.width, [`${t("space.length")} (m)`]: r.length, [`${t("space.height")} (m)`]: r.height }))), t("plan.sheetRooms"));
-      XLSX.writeFile(wb, lang === "ar" ? "architectly-finishing-plan-ar.xlsx" : "architectly-finishing-plan.xlsx");
+      exportEstimateXlsx(est, {
+        lang, rooms, answers, projectName: "Architectly",
+        stepMaterials: rows.map((r) => ({ step: r.step, item: r.item, qty: r.qty, unit: r.unit, basis: r.basis, buy: r.buy })),
+        checklist: PLAN.flatMap((s, si) => s.milestones.map((m, i) => ({ step: `${si + 1}. ${pick(lang, s.title)}`, milestone: pick(lang, m), done: !!done[mKey(s.id, i)] }))),
+      });
     } catch {
       toast.error(t("plan.xlsxErr"));
     }
@@ -132,7 +88,16 @@ export function PlanStudio({ onConsult }: { onConsult: (topic: string) => void }
   return (
     <div className="space-y-8">
       <ChoicesCard />
-      {answers && q && <BudgetCard answers={answers} netArea={q.floor} />}
+      {answers && est.totals.grand > 0 && (
+        <section aria-labelledby="plan-est" className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-4">
+          <Calculator className="size-5 shrink-0 text-primary" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <h3 id="plan-est" className="font-display text-lg">{px("estTitle")}</h3>
+            <p className="text-sm text-muted-foreground tabular-nums">{px("estLine").replace("{t}", fmtEGP(est.totals.grand, lang)).replace("{m}", fmtEGP(est.perM2, lang))}</p>
+          </div>
+          {onOpenEstimate && <Button variant="outline" size="sm" onClick={onOpenEstimate}>{px("estOpen")}</Button>}
+        </section>
+      )}
 
       <div className="flex flex-wrap items-center gap-4">
         <div className="min-w-56 flex-1">
@@ -247,7 +212,6 @@ export function PlanStudio({ onConsult }: { onConsult: (topic: string) => void }
 
       {answers && q ? (
         <div ref={tableRef} className="space-y-6 rounded-xl border bg-card p-4">
-          <BudgetCard answers={answers} netArea={q.floor} />
           <div>
             <h3 className="font-display text-xl">{t("plan.list")}</h3>
             <p className="text-sm text-muted-foreground tabular-nums">
@@ -278,76 +242,6 @@ export function PlanStudio({ onConsult }: { onConsult: (topic: string) => void }
                 </TableBody>
               </Table>
             </div>
-          </div>
-          <div>
-            <h3 className="font-display text-xl">{px("furn")}</h3>
-            <p className="mb-3 text-sm text-muted-foreground">{px("furnHint")}</p>
-            {furniture.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{px("none")}</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead scope="col">{px("item")}</TableHead>
-                      <TableHead scope="col" className="text-end">{px("count")}</TableHead>
-                      <TableHead scope="col">{px("rooms")}</TableHead>
-                      <TableHead scope="col">{t("plan.buy")}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {furniture.map((f) => (
-                      <TableRow key={f.kind}>
-                        <TableCell>{f.label}</TableCell>
-                        <TableCell className="text-end tabular-nums">{f.count}</TableCell>
-                        <TableCell>{f.rooms}</TableCell>
-                        <TableCell>{f.buy}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-            <h3 className="mt-6 font-display text-xl">{fx("title")}</h3>
-            <p className="mb-3 text-sm text-muted-foreground">{fx("hint")}</p>
-            {finishes.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{fx("none")}</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead scope="col">{fx("room")}</TableHead>
-                      <TableHead scope="col">{fx("surface")}</TableHead>
-                      <TableHead scope="col">{fx("brand")}</TableHead>
-                      <TableHead scope="col">{fx("product")}</TableHead>
-                      <TableHead scope="col">{fx("shade")}</TableHead>
-                      <TableHead scope="col" className="text-end">{fx("area")}</TableHead>
-                      <TableHead scope="col" className="text-end">{fx("qty")}</TableHead>
-                      <TableHead scope="col" className="text-end">{fx("cost")}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {finishes.map((f, i) => (
-                      <TableRow key={`${f.room}-${f.surface}-${i}`}>
-                        <TableCell>{f.room}</TableCell>
-                        <TableCell>{surfaceLabel(f.surface, lang)}</TableCell>
-                        <TableCell>{f.provider}</TableCell>
-                        <TableCell>{f.product}</TableCell>
-                        <TableCell>{f.shade}</TableCell>
-                        <TableCell className="text-end tabular-nums">{f.area}</TableCell>
-                        <TableCell className="text-end tabular-nums">{f.qty} {f.unit}</TableCell>
-                        <TableCell className="text-end tabular-nums">{f.low === null ? "—" : `${fmtE(f.low)}–${fmtE(f.high)}`}</TableCell>
-                      </TableRow>
-                    ))}
-                    <TableRow>
-                      <TableCell colSpan={7} className="font-medium">{fx("total")}</TableCell>
-                      <TableCell className="text-end font-medium tabular-nums">{fmtE(finLow)}–{fmtE(finHigh)}</TableCell>
-                    </TableRow>
-                  </TableBody>
-                </Table>
-              </div>
-            )}
           </div>
         </div>
       ) : (

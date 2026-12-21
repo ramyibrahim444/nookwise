@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MutableRefObject, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import * as THREE from "three";
 import { Copy, Grid2x2, Move3d, RotateCcw, RotateCw, Sparkles, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,9 @@ import type { Room } from "@/lib/nook-data";
 import { NOOK_KIND_MIME, catalogItem, clampItem, newItemId, normRot, pick, roomTypeLabel, snapToWall, type PlacedItem } from "@/lib/nook-catalog";
 import { buildRoom, fitSun, setupRenderer, studioEnvironment, type Bag } from "@/lib/nook-scene";
 import type { RoomDoor, Side } from "@/lib/nook-home";
+import { buildFloor } from "@/lib/fp-scene";
+import { clampToShape, snapToShapeWall, type RoomShape } from "@/lib/fp-rooms";
+import type { FloorPlan, Pt } from "@/lib/fp-model";
 import { useLang, useNook, useT } from "@/lib/nook-store";
 
 export interface Room3DApi {
@@ -36,6 +39,14 @@ interface Props {
   doors?: RoomDoor[];
   /** Walls shared with neighbouring rooms (no window). */
   shared?: Side[];
+  /** The room's floor plan, the rooms on that floor and the room's outline: walls, doors and windows come from the plan. */
+  plan?: FloorPlan;
+  levelRooms?: Room[];
+  shape?: RoomShape | null;
+  /** Bathroom wall tiles height (m); null = to the ceiling. */
+  tileHeight?: number | null;
+  /** Extra buttons shown at the bottom-left of the view (e.g. a shortcut to the room's finishes). */
+  tools?: ReactNode;
 }
 
 const TX = {
@@ -53,14 +64,42 @@ const TX = {
 
 type Drag =
   | { mode: "orbit"; x: number; y: number; moved: number }
-  | { mode: "item"; id: string; ox: number; oz: number; moved: number; live: PlacedItem; sx: number; sy: number }
+  | { mode: "item"; id: string; ox: number; oz: number; moved: number; live: PlacedItem; sx: number; sy: number; active: boolean }
   | { mode: "rotate"; id: string; x: number; start: number; live: PlacedItem }
   | { mode: "resize"; w: number; l: number };
 
 const doorOpts = (key: string) => { const [doors, shared] = JSON.parse(key) as [RoomDoor[], Side[]]; return { doors, shared }; };
 
+/** Three.js objects that live as long as the view. */
+interface Three {
+  renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; root: THREE.Group;
+  groups: Map<string, THREE.Group>; marks: THREE.Object3D[]; ray: THREE.Raycaster;
+  sun: THREE.DirectionalLight; walls: { group: THREE.Object3D; c: Pt; n: Pt }[];
+  outline: { line: THREE.LineSegments; geo: THREE.BufferGeometry; edges: THREE.BufferGeometry } | null; outlineMat: THREE.LineBasicMaterial;
+}
+
+/** The orange box round the selected item, drawn on its own so selecting never rebuilds the room. */
+function outlineSelection(T: Three, sel: string | null) {
+  if (T.outline) {
+    T.outline.line.removeFromParent();
+    T.outline.geo.dispose();
+    T.outline.edges.dispose();
+    T.outline = null;
+  }
+  const g = sel ? T.groups.get(sel) : undefined;
+  const box = g?.userData.box as { w: number; d: number; top: number } | undefined;
+  if (!g || !box) { T.marks = []; return; }
+  const geo = new THREE.BoxGeometry(box.w + 0.06, box.top + 0.04, box.d + 0.06);
+  const edges = new THREE.EdgesGeometry(geo);
+  const line = new THREE.LineSegments(edges, T.outlineMat);
+  line.position.y = (box.top + 0.04) / 2;
+  g.add(line);
+  T.outline = { line, geo, edges };
+  T.marks = [line];
+}
+
 /** Interactive 3D room: drag items, rotate with the on-screen knob, resize the room, drop catalogue items. */
-export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", selectedId = null, onSelect, onItems, onResize, onDropKind, onPicture, apiRef, doors = [], shared = [] }: Props) {
+export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", selectedId = null, onSelect, onItems, onResize, onDropKind, onPicture, apiRef, doors = [], shared = [], plan, levelRooms, shape = null, tileHeight = null, tools }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const toolRef = useRef<HTMLDivElement>(null);
@@ -81,16 +120,19 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
   const items = useMemo(() => JSON.parse(itemsKey) as PlacedItem[], [itemsKey]);
   const doorsKey = JSON.stringify([doors, shared]);
   const finishKey = room.finish ? JSON.stringify(room.finish) : "";
+  const planKey = plan ? JSON.stringify([plan, levelRooms?.filter((r) => r.id !== room.id).map((r) => [r.id, r.loop, r.finish, r.type])]) : "";
+  const planInputs = useRef({ plan, levelRooms, roomId: room.id });
+  planInputs.current = { plan, levelRooms, roomId: room.id };
+  const shapeKey = shape ? JSON.stringify(shape) : "";
   const tilesKey = useNook((s) => s.custom.filter((c) => c.tile).map((c) => c.id).join());
-  const latest = useRef({ items, w, l, h, selectedId, onItems, onSelect, onResize });
-  latest.current = { items, w, l, h, selectedId, onItems, onSelect, onResize };
+  const latest = useRef({ items, w, l, h, selectedId, onItems, onSelect, onResize, shape });
+  latest.current = { items, w, l, h, selectedId, onItems, onSelect, onResize, shape };
+  // Furniture stays inside the room outline and snaps to its walls (any shape).
+  const clampIt = (p: PlacedItem) => { const sh = latest.current.shape; return sh && !sh.rect ? clampToShape(p, sh) : clampItem(p, latest.current.w, latest.current.l); };
+  const snapIt = (p: PlacedItem, reach: number) => { const sh = latest.current.shape; return sh && !sh.rect ? snapToShapeWall(p, sh, reach) : snapToWall(p, latest.current.w, latest.current.l, reach); };
 
   // Three.js objects that live as long as the component.
-  const three = useRef<{
-    renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; root: THREE.Group;
-    groups: Map<string, THREE.Group>; marks: THREE.Object3D[]; ray: THREE.Raycaster;
-    sun: THREE.DirectionalLight; walls: { side: string; group: THREE.Group }[];
-  } | null>(null);
+  const three = useRef<Three | null>(null);
 
   // Mount: renderer, camera, render loop, overlay tracking.
   useEffect(() => {
@@ -116,7 +158,8 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
     scene.environmentIntensity = 0.45;
     const root = new THREE.Group();
     scene.add(root);
-    three.current = { renderer, scene, camera, root, groups: new Map(), marks: [], ray: new THREE.Raycaster(), sun, walls: [] };
+    const outlineMat = new THREE.LineBasicMaterial({ color: "#ea580c" });
+    three.current = { renderer, scene, camera, root, groups: new Map(), marks: [], ray: new THREE.Raycaster(), sun, walls: [], outline: null, outlineMat };
 
     const resize = () => {
       const r = wrap.getBoundingClientRect();
@@ -149,16 +192,15 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
         camera.position.set(0, d, 0.001);
         camera.lookAt(0, 0, 0);
       } else {
-        const radius = (span * 1.55 + 1.5) * vw.zoom;
+        // Narrow (portrait) stages see less sideways, so step back a little further.
+        const radius = (span * 1.55 + 1.5) * vw.zoom * Math.max(1, 0.9 / camera.aspect);
         camera.position.set(Math.sin(vw.yaw) * Math.cos(vw.pitch) * radius, Math.sin(vw.pitch) * radius + ch * 0.3, Math.cos(vw.yaw) * Math.cos(vw.pitch) * radius);
         camera.lookAt(0, ch * 0.3, 0);
       }
       // Cut away the walls between the camera and the room so it is always visible.
       for (const wl of three.current?.walls ?? []) {
-        const n = wl.side === "back" ? [0, -1] : wl.side === "front" ? [0, 1] : wl.side === "left" ? [-1, 0] : [1, 0];
-        const off = wl.side === "back" || wl.side === "front" ? cl / 2 : cw / 2;
-        const out = camera.position.x * n[0] + camera.position.z * n[1] - off;
-        wl.group.visible = vw.top ? true : out < 0.05;
+        const inside = (camera.position.x - wl.c.x) * wl.n.x + (camera.position.z - wl.c.z) * wl.n.z;
+        wl.group.visible = vw.top ? true : inside > -0.05;
       }
       renderer.render(scene, camera);
       const g = sel ? three.current?.groups.get(sel) : undefined;
@@ -175,6 +217,7 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
       ro.disconnect();
       envTex.dispose();
       pmrem.dispose();
+      outlineMat.dispose();
       renderer.dispose();
       three.current = null;
     };
@@ -186,17 +229,48 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
     if (!T) return;
     const { root } = T;
     const disposables: Bag = [];
-    const built = buildRoom(root, { id: "", name: "", type, width: w, length: l, height: h, items, finish: finishKey ? (JSON.parse(finishKey) as Room["finish"]) : undefined }, { wall, floor, accent, floorStyle, ...doorOpts(doorsKey), selectedId }, disposables);
-    const { groups, marks } = built;
-    T.walls = built.walls;
+    const live = shapeKey ? (JSON.parse(shapeKey) as RoomShape) : null;
+    const { plan, levelRooms, roomId } = planInputs.current;
+    if (plan && live && levelRooms) {
+      // Built from the floor plan: the room's real walls, doors, windows and columns.
+      root.position.set(-live.origin.x, 0, -live.origin.z);
+      const others = levelRooms.map((r) => (r.id === roomId ? { ...r, items, finish: finishKey ? (JSON.parse(finishKey) as Room["finish"]) : undefined, height: h } : r));
+      const built = buildFloor(root, { plan, rooms: others, mode: "room", focus: roomId, wall, floor, accent, floorStyle, selectedId: null, tileHeight }, disposables);
+      T.walls = built.walls.filter((x) => x.n).map((x) => ({ group: x.group, c: { x: x.c.x - live.origin.x, z: x.c.z - live.origin.z }, n: x.n! }));
+      T.groups = built.items;
+      T.outline = null;
+      outlineSelection(T, latest.current.selectedId);
+      fitSun(T.sun, 0, 0, Math.max(w, l) + 1);
+      return () => {
+        T.outline?.geo.dispose();
+        T.outline?.edges.dispose();
+        T.outline = null;
+        root.clear();
+        root.position.set(0, 0, 0);
+        disposables.forEach((d) => d.dispose());
+      };
+    }
+    root.position.set(0, 0, 0);
+    const built = buildRoom(root, { id: "", name: "", type, width: w, length: l, height: h, items, finish: finishKey ? (JSON.parse(finishKey) as Room["finish"]) : undefined }, { wall, floor, accent, floorStyle, ...doorOpts(doorsKey), selectedId: null }, disposables);
+    const { groups } = built;
+    const norm: Record<string, Pt> = { back: { x: 0, z: 1 }, front: { x: 0, z: -1 }, left: { x: 1, z: 0 }, right: { x: -1, z: 0 } };
+    const cen: Record<string, Pt> = { back: { x: 0, z: -l / 2 }, front: { x: 0, z: l / 2 }, left: { x: -w / 2, z: 0 }, right: { x: w / 2, z: 0 } };
+    T.walls = built.walls.map((x) => ({ group: x.group, c: cen[x.side], n: norm[x.side] }));
     fitSun(T.sun, 0, 0, Math.max(w, l) + 1);
     T.groups = groups;
-    T.marks = marks;
+    T.outline = null;
+    outlineSelection(T, latest.current.selectedId);
     return () => {
+      T.outline?.geo.dispose();
+      T.outline?.edges.dispose();
+      T.outline = null;
       root.clear();
       disposables.forEach((d) => d.dispose());
     };
-  }, [w, l, h, type, items, wall, floor, accent, floorStyle, selectedId, doorsKey, finishKey, tilesKey]);
+  }, [w, l, h, type, items, wall, floor, accent, floorStyle, doorsKey, finishKey, tilesKey, planKey, shapeKey, tileHeight]);
+
+  // Selecting an item only moves the outline.
+  useEffect(() => { if (three.current) outlineSelection(three.current, selectedId); }, [selectedId]);
 
   // Snapshot for the realistic-picture feature.
   useEffect(() => {
@@ -237,9 +311,11 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
     return (o?.userData.itemId as string | undefined) ?? null;
   };
   const showLive = (p: PlacedItem) => {
-    const g = three.current?.groups.get(p.id);
-    if (!g) return;
-    g.position.set(p.x, 0, p.z);
+    const T = three.current;
+    const g = T?.groups.get(p.id);
+    if (!T || !g) return;
+    // The room's centre is the view's origin; items hang under a root that is shifted when the room comes from the floor plan.
+    g.position.set(p.x - T.root.position.x, 0, p.z - T.root.position.z);
     g.rotation.y = (p.rot * Math.PI) / 180;
   };
   const commit = (p: PlacedItem) => latest.current.onItems?.(latest.current.items.map((x) => (x.id === p.id ? p : x)));
@@ -254,7 +330,7 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
     const fp = it ? floorPoint(e.clientX, e.clientY) : null;
     if (it && fp && onItems) {
       if (id !== latest.current.selectedId) onSelect?.(id);
-      drag.current = { mode: "item", id: it.id, ox: fp.x - it.x, oz: fp.z - it.z, moved: 0, live: it, sx: e.clientX, sy: e.clientY };
+      drag.current = { mode: "item", id: it.id, ox: fp.x - it.x, oz: fp.z - it.z, moved: 0, live: it, sx: e.clientX, sy: e.clientY, active: false };
     } else {
       if (it) onSelect?.(it.id);
       drag.current = { mode: "orbit", x: e.clientX, y: e.clientY, moved: 0 };
@@ -265,13 +341,12 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
     if (pointers.current.size === 2) {
       const [a, b] = [...pointers.current.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (pinch.current) view.current.zoom = Math.max(0.45, Math.min(2.2, view.current.zoom * (pinch.current / d)));
+      if (pinch.current) view.current.zoom = Math.max(0.2, Math.min(2.6, view.current.zoom * (pinch.current / d)));
       pinch.current = d;
       return;
     }
     const d = drag.current;
     if (!d) return;
-    const { w: cw, l: cl } = latest.current;
     if (d.mode === "orbit") {
       const dx = e.clientX - d.x, dy = e.clientY - d.y;
       if (!view.current.top) {
@@ -280,13 +355,16 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
       }
       drag.current = { ...d, x: e.clientX, y: e.clientY, moved: d.moved + Math.abs(dx) + Math.abs(dy) };
     } else if (d.mode === "item") {
+      d.moved = Math.hypot(e.clientX - d.sx, e.clientY - d.sy);
+      // A tap never nudges: the piece follows the pointer once it has moved a few pixels.
+      if (!d.active && d.moved < 4) return;
+      d.active = true;
       const fp = floorPoint(e.clientX, e.clientY);
       if (!fp) return;
-      let p = clampItem({ ...d.live, x: snap(fp.x - d.ox), z: snap(fp.z - d.oz) }, cw, cl);
-      p = snapToWall(p, cw, cl, 0.12);
+      let p = clampIt({ ...d.live, x: snap(fp.x - d.ox), z: snap(fp.z - d.oz) });
+      p = snapIt(p, 0.12);
       showLive(p);
       d.live = p;
-      d.moved = Math.hypot(e.clientX - d.sx, e.clientY - d.sy);
     } else if (d.mode === "resize") {
       const fp = floorPoint(e.clientX, e.clientY);
       if (!fp) return;
@@ -308,7 +386,7 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
     if (d.mode === "orbit" && d.moved < 4) {
       const id = pickItem(e.clientX, e.clientY);
       onSelect?.(id);
-    } else if (d.mode === "item" && d.moved >= 3) commit(d.live);
+    } else if (d.mode === "item" && d.active) commit(d.live);
     else if (d.mode === "resize") setSizeLabel(null);
   };
 
@@ -325,7 +403,7 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
     if (!d || d.mode !== "rotate") return;
     e.stopPropagation();
     const rot = normRot(Math.round((d.start + (e.clientX - d.x) * 1.2) / 5) * 5);
-    const p = clampItem({ ...d.live, rot }, latest.current.w, latest.current.l);
+    const p = clampIt({ ...d.live, rot });
     showLive(p);
     d.live = p;
   };
@@ -339,11 +417,11 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
 
   const sel = items.find((x) => x.id === selectedId);
   const selC = sel ? catalogItem(sel.kind) : undefined;
-  const turn = (deg: number) => sel && commit(clampItem({ ...sel, rot: normRot(sel.rot + deg) }, w, l));
-  const nudge = (dx: number, dz: number) => sel && commit(clampItem({ ...sel, x: sel.x + dx, z: sel.z + dz }, w, l));
+  const turn = (deg: number) => sel && commit(clampIt({ ...sel, rot: normRot(sel.rot + deg) }));
+  const nudge = (dx: number, dz: number) => sel && commit(clampIt({ ...sel, x: sel.x + dx, z: sel.z + dz }));
   const duplicate = () => {
     if (!sel || !onItems) return;
-    const copy = clampItem({ ...sel, id: newItemId(), x: sel.x + 0.3, z: sel.z + 0.3 }, w, l);
+    const copy = clampIt({ ...sel, id: newItemId(), x: sel.x + 0.3, z: sel.z + 0.3 });
     onItems([...items, copy]);
     onSelect?.(copy.id);
   };
@@ -364,7 +442,7 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
   useAppShortcut(["delete", "backspace"], () => remove(), on);
   useAppShortcut("escape", () => onSelect?.(null), on);
 
-  const zoom = (f: number) => { view.current.zoom = Math.max(0.45, Math.min(2.2, view.current.zoom * f)); };
+  const zoom = (f: number) => { view.current.zoom = Math.max(0.2, Math.min(2.6, view.current.zoom * f)); };
   const toggleTop = () => { view.current.top = !view.current.top; setTop(view.current.top); };
   const typeName = roomTypeLabel(type, lang);
   const stop = (e: ReactPointerEvent) => e.stopPropagation();
@@ -425,7 +503,7 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
           </div>
 
           {/* Room corner handle */}
-          {onResize && (
+          {onResize && (!shape || shape.boxy) && (
             <button
               ref={handleRef}
               type="button"
@@ -444,12 +522,15 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
           {dropping && <span className="pointer-events-none absolute inset-x-0 bottom-14 mx-auto w-fit rounded-full bg-primary px-3 py-1 text-sm text-primary-foreground">{tx("drop")}</span>}
         </div>
         <span className="pointer-events-none absolute start-3 top-3 rounded-full bg-background/85 px-2.5 py-1 text-xs font-medium shadow-sm">{typeName} · {w.toFixed(2)} × {l.toFixed(2)} {t("art.m")}</span>
-        <div className="absolute end-3 top-3 flex gap-1" dir="ltr">
+        <div className="absolute end-3 top-3 flex gap-1">
           {onPicture && (
             <Button size="sm" onClick={onPicture}><Sparkles className="size-4" /> {tx("picture")}</Button>
           )}
         </div>
-        <div className="absolute end-3 bottom-3 flex gap-1" dir="ltr">
+        {/* One bottom row: extra tools at the start, view controls at the end (wraps instead of overlapping). */}
+        <div className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap items-end justify-between gap-2">
+          {tools && <div className="pointer-events-auto flex gap-1">{tools}</div>}
+          <div className="pointer-events-auto ms-auto flex gap-1" dir="ltr">
           <Button size="icon" variant="secondary" aria-label={tx("zoomOut")} title={tx("zoomOut")} onClick={() => zoom(1.15)}><ZoomOut className="size-4" /></Button>
           <Button size="icon" variant="secondary" aria-label={tx("zoomIn")} title={tx("zoomIn")} onClick={() => zoom(0.87)}><ZoomIn className="size-4" /></Button>
           <Button size="icon" variant={top ? "default" : "secondary"} aria-pressed={top} aria-label={top ? tx("persp") : tx("top")} title={top ? tx("persp") : tx("top")} onClick={toggleTop}><Grid2x2 className="size-4" /></Button>
@@ -459,6 +540,7 @@ export function Room3D({ room, wall, floor, accent, floorStyle = "porcelain", se
               <Button size="icon" variant="secondary" aria-label={t("3d.right")} onClick={() => { view.current.yaw -= 0.4; }}><RotateCw className="size-4" /></Button>
             </>
           )}
+        </div>
         </div>
       </div>
       <p className="text-xs text-muted-foreground">{tx("hint")}</p>

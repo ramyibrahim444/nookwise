@@ -1,12 +1,15 @@
 import { Fragment, useEffect, useMemo, type ReactNode } from "react";
-import { ArrowDown, ArrowRight, Box, Briefcase, ClipboardList, Footprints, MessageSquare, Palette, Send, Sparkles } from "lucide-react";
+import { ArrowDown, ArrowRight, Box, Briefcase, Calculator, ClipboardList, FileText, Footprints, MessageSquare, Palette, PencilRuler, Send, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { HeroArt } from "@/components/nook/hero-art";
 import { BrandStrip, Showcase, StageRibbon, StyleGallery } from "@/components/nook/home-extras";
-import { ConceptStudio } from "@/components/nook/concept-studio";
 import { SpaceStudio } from "@/components/nook/space-studio";
 import { PlanStudio } from "@/components/nook/plan-studio";
+import { ProjectStart } from "@/components/nook/project-start";
+import { PlanStage } from "@/components/nook/plan-stage";
+import { EstimateView } from "@/components/nook/estimate-view";
+import { ReportView } from "@/components/nook/report-view";
 import { ConsultDialog } from "@/components/nook/consult-dialog";
 import { StorageNote } from "@/components/nook/account-dialog";
 import { ServicesView } from "@/components/nook/services-view";
@@ -21,7 +24,7 @@ import { pick } from "@/lib/nook-catalog";
 import { roomTotals } from "@/lib/nook-data";
 import { useContent, useLang, useNook, useT } from "@/lib/nook-store";
 import type { UiKey } from "@/lib/nook-i18n";
-import { findPros, goView, postRequest, scrollToId, useUi, type View } from "@/lib/nook-ui";
+import { findPros, goStep, goView, postRequest, scrollToId, STEP_VIEW, useUi, type StudioStep, type View } from "@/lib/nook-ui";
 import { useCanEdit } from "@/lib/shell-auth";
 import { cn } from "@/lib/utils";
 
@@ -274,43 +277,72 @@ function ServicesShowcase() {
   );
 }
 
-const STUDIO: Record<"design" | "rooms" | "plan", { title: [string, string]; sub: [string, string] }> = {
-  design: { title: ["Design ideas", "أفكار التصميم"], sub: ["Choose a concept and colours. The assistant adjusts them as you talk.", "اختر فكرة وألوانًا، ويعدّلها المساعد أثناء الحديث."] },
-  rooms: { title: ["Rooms & 3D", "الغرف وثلاثي الأبعاد"], sub: ["Set each room's size, finishes and furniture, then walk through the whole home.", "حدّد مقاس كل غرفة وتشطيباتها وأثاثها، ثم تجوّل في البيت كله."] },
-  plan: { title: ["Finishing plan", "خطة التشطيب"], sub: ["Fifteen stages in trade order, with materials, budget, checklists and pros for each step.", "خمس عشرة مرحلة بالترتيب، مع الخامات والميزانية وقوائم المراجعة والمنفذين لكل مرحلة."] },
-};
+/** The studio flow: each step has a clear title and one short helper line. */
+const STEPS6: { id: StudioStep; title: [string, string]; sub: [string, string]; icon: typeof Box }[] = [
+  { id: "start", title: ["Start", "البداية"], sub: ["Pick your home type and how many rooms it has — the floor plan follows. Or upload the developer's plan and we read the rooms from it.", "اختار نوع وحدتك وعدد غرفها — والمسقط بيتبعها. أو ارفع مخطط المطوّر وإحنا نقرا الغرف منه."], icon: Sparkles },
+  { id: "plan", title: ["Floor plan", "المسقط الأفقي"], sub: ["Walls first, then rooms, doors and windows. Finish the plan before you design — you can always come back.", "الحيطان الأول، وبعدين الغرف والأبواب والشبابيك. خلّص المسقط قبل التصميم — وتقدر ترجع في أي وقت."], icon: PencilRuler },
+  { id: "design", title: ["3D & interior design", "ثلاثي الأبعاد والتصميم الداخلي"], sub: ["See the whole home in 3D, then open each room to place furniture and choose tiles, paint and colours.", "شوف الوحدة كلها ثلاثي الأبعاد، وافتح كل غرفة عشان تحط العفش وتختار السيراميك والدهانات والألوان."], icon: Box },
+  { id: "estimate", title: ["Estimate", "مقايسة مبدئية"], sub: ["Want to know roughly how much you'll pay? Answer a few questions and see every line.", "عايز تعرف هتدفع كام تقريباً؟ جاوب على كام سؤال وشوف كل بند."], icon: Calculator },
+  { id: "steps", title: ["Finishing steps", "خطوات التشطيب"], sub: ["The work in the right order, with checkmarks, what to buy before each step, tips and a pro for each.", "الشغل بالترتيب الصح، بعلامات إنجاز، واللي تشتريه قبل كل خطوة، ونصايح، وفني لكل خطوة."], icon: ClipboardList },
+  { id: "outputs", title: ["Report & files", "التقرير والملفات"], sub: ["Your PDF report with plan and 3D pictures, an editable Excel and a walk-through video.", "تقرير PDF بالمسقط وصور ثلاثي الأبعاد، وملف Excel تقدر تعدّله، وفيديو جولة."], icon: FileText },
+];
 
 function StudioView({ view }: { view: "design" | "rooms" | "plan" }) {
   const lang = useLang();
   const setUi = useUi((s) => s.set);
+  const stepState = useUi((s) => s.studioStep);
+  const mode = useNook((s) => s.mode ?? "simple");
+  const update = useNook((s) => s.update);
   const consult = (topic: string) => setUi({ consultTopic: topic });
-  const order = ["design", "rooms", "plan"] as const;
-  const i = order.indexOf(view);
+  const site = useMarket((s) => s.settings.pricing) ?? null;
+  // The step shown: the remembered one when it belongs to this tab, else the tab's first step.
+  const step: StudioStep = STEP_VIEW[stepState] === view ? stepState : view === "design" ? "start" : view === "rooms" ? "design" : "estimate";
+  const i = STEPS6.findIndex((s) => s.id === step);
+  const cur = STEPS6[i];
+  const go = (s: StudioStep) => goStep(s);
   return (
     <section aria-labelledby="studio-title" className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-10">
+      <ol className="-mx-1 mb-4 flex gap-1 overflow-x-auto px-1 pb-1" aria-label={pick(lang, ["Studio steps", "مراحل الاستوديو"])}>
+        {STEPS6.map((s, k) => {
+          const Icon = s.icon;
+          return (
+            <li key={s.id} className="flex shrink-0 items-center gap-1">
+              <button type="button" onClick={() => go(s.id)} aria-current={s.id === step ? "step" : undefined}
+                className={cn("inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors sm:text-sm", s.id === step ? "border-primary bg-primary text-primary-foreground" : k < i ? "border-primary/40 text-primary hover:bg-primary/5" : "text-muted-foreground hover:bg-muted")}>
+                <span className="tabular-nums">{k + 1}</span><Icon className="size-3.5" aria-hidden="true" /> {pick(lang, s.title)}
+              </button>
+              {k < STEPS6.length - 1 && <ArrowRight className="size-3 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden="true" />}
+            </li>
+          );
+        })}
+      </ol>
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <ol className="mb-2 flex items-center gap-1 text-xs text-muted-foreground" aria-label={pick(lang, ["Studio steps", "مراحل الاستوديو"])}>
-            {order.map((v, k) => (
-              <li key={v} className="flex items-center gap-1">
-                <button type="button" onClick={() => goView(v)} aria-current={v === view ? "step" : undefined} className={cn("rounded-full px-2 py-0.5", v === view ? "bg-primary text-primary-foreground" : "hover:bg-muted")}>{k + 1}. {pick(lang, STUDIO[v].title)}</button>
-                {k < 2 && <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />}
-              </li>
-            ))}
-          </ol>
-          <h1 id="studio-title" className="font-display text-3xl tracking-tight sm:text-4xl">{pick(lang, STUDIO[view].title)}</h1>
-          <p className="mt-1 max-w-2xl text-sm text-muted-foreground sm:text-base">{pick(lang, STUDIO[view].sub)}</p>
+        <div className="min-w-0">
+          <h1 id="studio-title" className="font-display text-3xl tracking-tight sm:text-4xl">{pick(lang, cur.title)}</h1>
+          <p className="mt-1 max-w-2xl text-sm text-muted-foreground sm:text-base">{pick(lang, cur.sub)}</p>
         </div>
-        <StorageNote />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-full border bg-background p-0.5" role="radiogroup" aria-label={pick(lang, ["Mode", "الوضع"])}>
+            {(["simple", "expert"] as const).map((m) => (
+              <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => update((d) => ({ ...d, mode: m }))} className={cn("rounded-full px-3 py-1 text-xs font-medium", mode === m ? "bg-foreground text-background" : "hover:bg-muted")}>
+                {pick(lang, m === "simple" ? ["Simple", "بسيط"] : ["Expert", "خبير"])}
+              </button>
+            ))}
+          </div>
+          <StorageNote />
+        </div>
       </div>
       <div className="mt-6 rounded-2xl border bg-background p-3 sm:p-6">
-        {view === "design" && <ConceptStudio />}
-        {view === "rooms" && <SpaceStudio />}
-        {view === "plan" && <PlanStudio onConsult={consult} />}
+        {step === "start" && <ProjectStart onNext={() => go("plan")} />}
+        {step === "plan" && <PlanStage onNext={() => go("design")} onOpenRoom={(id) => goStep("design", id)} />}
+        {step === "design" && <SpaceStudio />}
+        {step === "estimate" && <EstimateView sitePricing={site} />}
+        {step === "steps" && <PlanStudio onConsult={consult} onOpenEstimate={() => go("estimate")} />}
+        {step === "outputs" && <ReportView />}
       </div>
       <div className="mt-6 flex justify-between gap-2">
-        {i > 0 ? <Button variant="ghost" onClick={() => goView(order[i - 1])}><ArrowRight className="size-4 rotate-180 rtl:rotate-0" /> {pick(lang, STUDIO[order[i - 1]].title)}</Button> : <span />}
-        {i < 2 ? <Button onClick={() => goView(order[i + 1])}>{pick(lang, STUDIO[order[i + 1]].title)} <ArrowRight className="size-4 rtl:rotate-180" /></Button>
+        {i > 0 ? <Button variant="ghost" onClick={() => go(STEPS6[i - 1].id)}><ArrowRight className="size-4 rotate-180 rtl:rotate-0" /> {pick(lang, STEPS6[i - 1].title)}</Button> : <span />}
+        {i < STEPS6.length - 1 ? <Button onClick={() => go(STEPS6[i + 1].id)}>{pick(lang, STEPS6[i + 1].title)} <ArrowRight className="size-4 rtl:rotate-180" /></Button>
           : <Button onClick={() => findPros({})}><Briefcase className="size-4" /> {pick(lang, ["Find pros for your plan", "ابحث عن منفذين لخطتك"])}</Button>}
       </div>
     </section>

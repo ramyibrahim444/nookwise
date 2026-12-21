@@ -14,6 +14,7 @@ import { goView, useUi, type View } from "@/lib/nook-ui";
 import { useShellAuth } from "@/lib/shell-auth";
 import { startViewport, useViewport } from "@/lib/viewport";
 import { cn } from "@/lib/utils";
+import { relabelRooms } from "@/lib/room-names";
 
 function Logo() {
   return (
@@ -28,9 +29,9 @@ function Logo() {
 interface Tab { id: View; label: [string, string]; short: [string, string]; icon: LucideIcon }
 const TABS: Tab[] = [
   { id: "home", label: ["Home", "الرئيسية"], short: ["Home", "الرئيسية"], icon: Home },
-  { id: "design", label: ["Design ideas", "أفكار التصميم"], short: ["Design", "التصميم"], icon: Palette },
-  { id: "rooms", label: ["Rooms & 3D", "الغرف وثلاثي الأبعاد"], short: ["Rooms", "الغرف"], icon: Box },
-  { id: "plan", label: ["Finishing plan", "خطة التشطيب"], short: ["Plan", "الخطة"], icon: ClipboardList },
+  { id: "design", label: ["Start & floor plan", "البداية والمسقط"], short: ["Plan", "المسقط"], icon: Palette },
+  { id: "rooms", label: ["3D & interior design", "ثلاثي الأبعاد والتصميم الداخلي"], short: ["Design", "التصميم"], icon: Box },
+  { id: "plan", label: ["Estimate & steps", "المقايسة والخطوات"], short: ["Estimate", "المقايسة"], icon: ClipboardList },
   { id: "services", label: ["Services", "الخدمات"], short: ["Services", "الخدمات"], icon: Briefcase },
 ];
 
@@ -113,7 +114,7 @@ export function AppShell() {
             </nav>
           )}
           <div className="ms-auto flex items-center gap-1 sm:gap-2">
-            <Button variant="outline" size="sm" lang={lang === "ar" ? "en" : "ar"} aria-label={t("nav.langLabel")} onClick={() => update((d) => ({ ...d, lang: d.lang === "ar" ? "en" : "ar" }))}>
+            <Button variant="outline" size="sm" lang={lang === "ar" ? "en" : "ar"} aria-label={t("nav.langLabel")} onClick={() => update((d) => { const next = d.lang === "ar" ? "en" : "ar"; return { ...d, lang: next, rooms: relabelRooms(d.rooms, d.lang, next) }; })}>
               <Languages className="size-4" aria-hidden="true" /> <span className={cn(vp.compact && "sr-only")}>{t("nav.lang")}</span>
             </Button>
             {canEdit && isDesktop && (

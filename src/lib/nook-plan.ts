@@ -4,14 +4,21 @@
 // second-fix electrics → second-fix plumbing, kitchen & gas → handover).
 // Materials depend on the owner's answers to the choices questionnaire.
 import { isOutdoor, isWet, itemDims, pick, type Bi, type PlacedItem, type RoomType } from "@/lib/nook-catalog";
+import type { ProjectGeo, RoomGeo } from "@/lib/fp-quantities";
 
 export interface Answers {
+  /** Total budget in EGP the owner has in mind (optional). */
+  budget?: number;
   state: "bare" | "semi";
   level: "economy" | "lux" | "super" | "ultra";
-  dryFloor: "porcelain" | "ceramic" | "hdf" | "marble";
+  dryFloor: "porcelain" | "ceramic" | "hdf" | "marble" | "other";
   wetFloor: "ceramic" | "porcelain";
+  /** Bathroom wall tiles to the ceiling, or to `bathTileH` metres. */
   bathWalls: "full" | "half";
-  waterproof: "bitumen" | "cement" | "both";
+  bathTileH: number;
+  /** Moisture-resistant paint on painted walls and ceilings of wet areas. */
+  wetPaint: "yes" | "no";
+  waterproof: "bitumen" | "cement" | "both" | "none";
   ceiling: "plain" | "cornice" | "gypsum";
   paint: "plastic" | "washable" | "accent";
   windows: "aluminium" | "upvc" | "keep";
@@ -22,21 +29,33 @@ export interface Answers {
 }
 
 export const DEFAULT_ANSWERS: Answers = {
-  state: "bare", level: "super", dryFloor: "porcelain", wetFloor: "ceramic", bathWalls: "full",
+  state: "bare", level: "super", dryFloor: "porcelain", wetFloor: "ceramic", bathWalls: "full", bathTileH: 1.2, wetPaint: "yes",
   waterproof: "both", ceiling: "cornice", paint: "plastic", windows: "aluminium", toilet: "floor",
   heater: "electric", ac: "all", counter: "granite",
 };
+
+/** Answers that are numbers typed by the owner rather than picked options. */
+export type NumKey = "budget" | "bathTileH";
+export interface NumInput { key: NumKey; label: Bi; unit: Bi; min: number; max: number; step: number; placeholder?: Bi; optional?: boolean }
 
 export interface Question<K extends keyof Answers = keyof Answers> {
   key: K;
   q: Bi;
   help: Bi;
   options: { value: Answers[K]; label: Bi; desc: Bi }[];
+  /** A number to type instead of options (e.g. the budget). */
+  input?: NumInput;
+  /** A number asked when a given option is picked (e.g. the tile height). */
+  follow?: { when: string; input: NumInput };
 }
 
 const qn = <K extends keyof Answers>(q: Question<K>) => q as unknown as Question;
 
 export const QUESTIONS: Question[] = [
+  qn({ key: "budget", q: ["Roughly how much do you want to spend?", "ناوي تصرف كام تقريباً؟"],
+    help: ["Optional. We compare it with the estimate so you know early if you need to adjust choices.", "اختياري. هنقارنه بالمقايسة عشان تعرف بدري لو محتاج تعدّل اختياراتك."],
+    options: [],
+    input: { key: "budget", label: ["Budget for finishing (EGP)", "ميزانية التشطيب (ج.م)"], unit: ["EGP", "ج.م"], min: 0, max: 100_000_000, step: 10_000, placeholder: ["e.g. 600,000", "مثلاً ٦٠٠٬٠٠٠"], optional: true } }),
   qn({ key: "state", q: ["What state is the apartment in now?", "ما حالة الشقة الآن؟"],
     help: ["This decides which early steps you still need.", "هذا يحدد الخطوات الأولى التي ما زلت تحتاجها."],
     options: [
@@ -58,6 +77,7 @@ export const QUESTIONS: Question[] = [
       { value: "ceramic", label: ["Ceramic", "سيراميك"], desc: ["Lowest cost tile, easy to replace.", "أقل تكلفة وسهل الاستبدال."] },
       { value: "hdf", label: ["HDF laminate (wood look)", "HDF (شكل خشب)"], desc: ["Warm, quiet, click-fitted over foam underlay. Not for wet rooms.", "دافئ وهادئ، يُركّب بالتعشيق فوق فوم. لا يصلح للأماكن الرطبة."] },
       { value: "marble", label: ["Marble", "رخام"], desc: ["Premium natural stone, needs polishing.", "حجر طبيعي فاخر، يحتاج جلي."] },
+      { value: "other", label: ["Other", "أخرى"], desc: ["Something else (vinyl, parquet…) — priced as a typical floor; edit the price in expert mode.", "حاجة تانية (فينيل، باركيه…) — بنسعّرها كأرضية متوسطة، وتقدر تعدّل السعر في وضع الخبير."] },
     ] }),
   qn({ key: "wetFloor", q: ["Which floor for the kitchen and bathrooms?", "أي أرضية للمطبخ والحمامات؟"],
     help: ["Wet-room floors sit 2 cm below the rooms and slope to the drain.", "أرضية الأماكن الرطبة أوطى من الغرف بـ٢ سم ولها ميول للبلاعة."],
@@ -69,7 +89,14 @@ export const QUESTIONS: Question[] = [
     help: ["Changes the wall-tile quantity a lot.", "يغيّر كمية سيراميك الحوائط كثيرًا."],
     options: [
       { value: "full", label: ["Full height", "حتى السقف"], desc: ["Tiles to the ceiling: easiest to clean, more tiles.", "سيراميك حتى السقف: أسهل في التنظيف وكمية أكبر."] },
-      { value: "half", label: ["1.2 m + moisture-resistant paint", "١.٢ م + دهان مقاوم للرطوبة"], desc: ["Saves tiles; paint above.", "توفير في السيراميك مع دهان أعلاه."] },
+      { value: "half", label: ["To a set height", "لارتفاع معيّن"], desc: ["Tiles to the height you choose (1.2 m is common), paint above. Saves tiles.", "سيراميك للارتفاع اللي تختاره (١٫٢ م شائع)، ودهان فوقه. بيوفّر في السيراميك."] },
+    ],
+    follow: { when: "half", input: { key: "bathTileH", label: ["Tile height (m)", "ارتفاع السيراميك (م)"], unit: ["m", "م"], min: 0.6, max: 3, step: 0.1 } } }),
+  qn({ key: "wetPaint", q: ["Moisture-resistant paint in bathrooms and kitchen?", "دهان مقاوم للرطوبة في الحمامات والمطبخ؟"],
+    help: ["Anti-mould paint on the walls and ceilings of wet areas that aren't tiled.", "دهان مضاد للعفن للحوائط والأسقف غير المكسوة بالسيراميك في الأماكن الرطبة."],
+    options: [
+      { value: "yes", label: ["Yes", "أيوه"], desc: ["Lasts longer where there's steam.", "بيعيش أكتر مع البخار والرطوبة."] },
+      { value: "no", label: ["No", "لأ"], desc: ["Same paint as the other rooms.", "نفس دهان باقي الغرف."] },
     ] }),
   qn({ key: "waterproof", q: ["How should wet rooms be waterproofed?", "كيف يتم عزل الأماكن الرطبة؟"],
     help: ["Waterproofing protects the slab and the neighbours below. It's tested by flooding for 48 hours.", "العزل يحمي السقف والجيران، ويُختبر بالغمر بالمياه ٤٨ ساعة."],
@@ -77,6 +104,7 @@ export const QUESTIONS: Question[] = [
       { value: "bitumen", label: ["Bitumen rolls (torch-on)", "لفائف بيتومين (على الساخن)"], desc: ["Classic membrane rolls laid hot.", "أنسومات تقليدية تُلصق على الساخن."] },
       { value: "cement", label: ["Cementitious coating", "عزل أسمنتي بالدهان"], desc: ["Two crossed coats brushed on.", "وجهان متعامدان بالفرشاة."] },
       { value: "both", label: ["Both (safest)", "الاثنان معًا (الأكثر أمانًا)"], desc: ["Membrane plus coating for extra protection.", "لفائف مع عزل أسمنتي لحماية إضافية."] },
+      { value: "none", label: ["No waterproofing", "بدون عزل"], desc: ["Already done and tested, or not needed. Not recommended for new bathrooms.", "متعمل ومختبر قبل كده أو مش محتاجه. مش منصوح بيه للحمامات الجديدة."] },
     ] }),
   qn({ key: "ceiling", q: ["What kind of ceilings?", "ما نوع الأسقف؟"],
     help: ["Gypsum board allows hidden light coves and spotlights.", "الجبس بورد يتيح إضاءة مخفية وسبوتات."],
@@ -127,11 +155,23 @@ export const QUESTIONS: Question[] = [
     ] }),
 ];
 
+const fmtNum = (n: number, lang: "en" | "ar") => new Intl.NumberFormat(lang === "ar" ? "ar-EG-u-nu-latn" : "en-US", { maximumFractionDigits: 2 }).format(n);
+
 export function answerLabel(a: Answers, key: keyof Answers, lang: "en" | "ar"): string {
   const q = QUESTIONS.find((x) => x.key === key);
+  if (q?.input) {
+    const v = a[q.input.key];
+    return typeof v === "number" && v > 0 ? `${fmtNum(v, lang)} ${pick(lang, q.input.unit)}` : pick(lang, ["Not set", "مش محدد"]);
+  }
   const o = q?.options.find((x) => x.value === a[key]);
-  return o ? pick(lang, o.label) : String(a[key]);
+  if (!o) return String(a[key] ?? "");
+  const f = q?.follow;
+  if (f && f.when === a[key]) { const v = a[f.input.key]; if (typeof v === "number") return `${pick(lang, o.label)} · ${fmtNum(v, lang)} ${pick(lang, f.input.unit)}`; }
+  return pick(lang, o.label);
 }
+
+/** Tile height for bathroom walls from the answers (metres; Infinity = to the ceiling). */
+export const bathTileHeight = (a: Answers) => (a.bathWalls === "full" ? Infinity : Math.min(4, Math.max(0.3, Number.isFinite(a.bathTileH) && a.bathTileH > 0 ? a.bathTileH : 1.2)));
 
 // ---------------- Quantities ----------------
 
@@ -148,14 +188,62 @@ export interface Qty {
   /** Garden and roof floors, roof area to waterproof, lawn, stairs and elevators. */
   outdoorFloor: number; roofArea: number; lawnArea: number; stairTreads: number; handrail: number; elevators: number;
   concealedFrames: number; concealedMixers: number;
+  /** Building changes: wall area to demolish and to build (m²), openings cut into existing walls. */
+  demolishArea: number; newWallArea: number; cutOpenings: number;
+  /** Electric circuits for heaters, washers, dishwashers, dryers and ovens. */
+  dedicated: number;
+  /** Painted walls + ceilings of wet rooms that get moisture-resistant paint, and the other painted walls. */
+  wetPaintArea: number; mainPaintWall: number;
+}
+
+/** One room's surfaces for the answers: measured from the plan when available, else width × length. */
+export interface RoomTake {
+  area: number; perimeter: number; height: number; wall: number; openings: number; netWall: number;
+  /** Wall-tile area and tile height (m). */
+  tiled: number; tileH: number;
+  /** Painted wall area (walls less openings and tiles). */
+  paintWall: number;
+  counterRun: number; doors: number; windows: number; windowArea: number;
 }
 
 // Doors (0.9 × 2.1 m ≈ 1.9 m²) and windows (≈1.5 m²) are deducted from wall areas.
 const SOCKETS: Record<RoomType, number> = { living: 6, bedroom: 4, kitchen: 6, bathroom: 1, dining: 3, corridor: 1, balcony: 1, garden: 2, roof: 3, stairs: 1, elevator: 1, laundry: 3, maid: 3, dressing: 2, storage: 1 };
 const TREADS: Record<string, number> = { straight: 16, l: 14, u: 14, spiral: 15 };
 const EXPOSED = new Set(["exposed", "curtain", "free", "jacuzzi"]);
+const COUNTER_KINDS = new Set(["baseCabinets", "sinkUnit", "island"]);
+const DEDICATED_KINDS = new Set(["washer", "dishwasher", "dryer", "ovenTower"]);
 
-export function computeQty(rooms: PlanRoom[], a: Answers): Qty {
+export function roomTake(r: PlanRoom, a: Answers, g?: RoomGeo): RoomTake {
+  const area = g?.area ?? r.width * r.length;
+  const perimeter = g?.perimeter ?? 2 * (r.width + r.length);
+  const wall = perimeter * r.height;
+  const hasDoor = r.type !== "corridor" && r.type !== "balcony" && r.type !== "stairs";
+  // Openings aren't plastered or painted: a door shows on both sides, a window once.
+  const openings = g ? g.openingArea : (hasDoor ? 1.9 + 1.5 : 0) + (r.type === "corridor" ? 1.9 * 2 : 0);
+  const netWall = Math.max(0, wall - openings);
+  let counterRun = 0;
+  for (const it of r.items) if (COUNTER_KINDS.has(it.kind)) counterRun += itemDims(it)?.w ?? 0;
+  let tiled = 0, tileH = 0;
+  if (r.type === "bathroom") {
+    tileH = Math.min(r.height, bathTileHeight(a));
+    tiled = Math.max(0, perimeter * tileH - openings * Math.min(1, tileH / Math.max(r.height, 0.1)));
+  } else if (r.type === "kitchen") {
+    // Splash-back band between counter and wall cabinets.
+    tileH = 0.65;
+    tiled = (counterRun > 0 ? counterRun : perimeter * 0.5) * tileH;
+  } else if (r.type === "laundry") {
+    tileH = 1.2;
+    tiled = Math.max(0, perimeter * tileH - openings * 0.5);
+  }
+  tiled = Math.min(tiled, netWall);
+  return {
+    area, perimeter, height: r.height, wall, openings, netWall, tiled, tileH, paintWall: Math.max(0, netWall - tiled), counterRun,
+    doors: g ? g.doors : hasDoor ? 1 : 0, windows: g ? g.windows : hasDoor ? 1 : 0, windowArea: g ? g.windowArea : hasDoor ? 1.5 : 0,
+  };
+}
+
+/** Quantities for the plan. Pass `geo` (projectGeo) to measure rooms from their floor plans. */
+export function computeQty(rooms: PlanRoom[], a: Answers, geo?: ProjectGeo | null): Qty {
   const q: Qty = {
     floor: 0, wall: 0, ceiling: 0, perimeter: 0, dryFloor: 0, wetFloor: 0, tiledFloor: 0, dryPerimeter: 0, wetUpstand: 0,
     tileWall: 0, openings: 0, plasterArea: 0, paintWall: 0, paintArea: 0, accentWall: 0, featureCeiling: 0, wetCeiling: 0,
@@ -164,6 +252,7 @@ export function computeQty(rooms: PlanRoom[], a: Answers): Qty {
     waterPoints: 0, drainPoints: 0, floorDrains: 0, acPoints: 0, showers: 0, toilets: 0,
     mixers: 0, gasPoints: 0, counterRun: 0, one: 1,
     outdoorFloor: 0, roofArea: 0, lawnArea: 0, stairTreads: 0, handrail: 0, elevators: 0, concealedFrames: 0, concealedMixers: 0,
+    demolishArea: geo?.totals.demolishArea ?? 0, newWallArea: geo?.totals.newArea ?? 0, cutOpenings: geo?.totals.cutOpenings ?? 0, dedicated: 0, wetPaintArea: 0, mainPaintWall: 0,
   };
   let placedAc = 0;
   let wantAc = 0;
@@ -185,16 +274,17 @@ export function computeQty(rooms: PlanRoom[], a: Answers): Qty {
       if ((it.kind === "toilet" || it.kind === "bidet") && (d.v?.concealed || (it.kind === "toilet" && !it.variant && a.toilet === "wall"))) q.concealedFrames += 1;
       if (d.gas) q.gasPoints += 1;
       else if (it.kind === "waterHeater" && !it.variant && a.heater === "gas") q.gasPoints += 1;
-      if (it.kind === "baseCabinets" || it.kind === "sinkUnit" || it.kind === "island") q.counterRun += d.w;
+      else if (it.kind === "waterHeater") q.dedicated += 1;
+      if (DEDICATED_KINDS.has(it.kind)) q.dedicated += 1;
+      if (COUNTER_KINDS.has(it.kind)) q.counterRun += d.w;
       if (it.kind === "staircase") { q.stairTreads += TREADS[it.variant ?? "straight"] ?? 16; q.handrail += it.variant === "spiral" ? 4.5 : 5.5; }
       if (it.kind === "elevator") q.elevators += 1;
       if (it.kind === "lawn") q.lawnArea += d.w * d.d;
     }
   };
   for (const r of rooms) {
-    const f = r.width * r.length;
-    const per = 2 * (r.width + r.length);
-    const wall = per * r.height;
+    const t = roomTake(r, a, geo?.rooms[r.id]);
+    const f = t.area, per = t.perimeter, wall = t.wall;
     if (isOutdoor(r.type)) {
       // Garden and roof: outdoor floor (and roof waterproofing), lights and sockets; no ceiling, plaster or paint.
       q.outdoorFloor += f;
@@ -207,24 +297,21 @@ export function computeQty(rooms: PlanRoom[], a: Answers): Qty {
       continue;
     }
     q.floor += f; q.wall += wall; q.ceiling += f; q.perimeter += per;
-    let tiled = 0;
     if (isWet(r.type)) {
       q.wetFloor += f; q.wetRooms += 1; q.wetUpstand += f + per * 0.3; q.wetCeiling += r.type === "bathroom" ? f : 0;
       q.floorDrains += 1;
-      if (r.type === "bathroom") { q.bathrooms += 1; tiled = per * (a.bathWalls === "full" ? r.height : 1.2); }
-      else tiled = per * 0.5 * 0.65; // splashback between counter and wall cabinets
+      if (r.type === "bathroom") q.bathrooms += 1;
     } else {
       q.dryFloor += f; q.dryPerimeter += per;
       if (r.type !== "corridor" && r.type !== "balcony") q.featureCeiling += f * 0.4;
       if (r.type === "living" || r.type === "bedroom" || r.type === "dining") q.accentWall += Math.max(r.width, r.length) * r.height;
     }
-    // Openings aren't plastered or painted: a door shows on both sides, a window once.
     const hasDoor = r.type !== "corridor" && r.type !== "balcony" && r.type !== "stairs";
-    const open = (hasDoor ? 1.9 + 1.5 : 0) + (r.type === "corridor" ? 1.9 * 2 : 0);
-    q.openings += open;
-    q.tileWall += tiled;
-    q.plasterArea += Math.max(0, wall - open) + f;
-    q.paintWall += Math.max(0, wall - open - tiled);
+    q.openings += t.openings;
+    q.tileWall += t.tiled;
+    q.plasterArea += t.netWall + f;
+    q.paintWall += t.paintWall;
+    if (a.wetPaint === "yes" && isWet(r.type)) q.wetPaintArea += t.paintWall + f; else q.mainPaintWall += t.paintWall;
     if (hasDoor) { q.intDoors += 1; q.windows += 1; }
     if (r.type === "living" || r.type === "bedroom") q.dataPoints += 1;
     const lights = Math.max(1, Math.ceil(f / 8));
@@ -241,10 +328,10 @@ export function computeQty(rooms: PlanRoom[], a: Answers): Qty {
   q.acPoints = a.ac === "none" ? placedAc : Math.max(wantAc, placedAc);
   q.drainPoints += q.floorDrains;
   q.points = q.sockets + q.lights + q.acPoints;
-  q.circuits += rooms.length + q.acPoints + (q.wetRooms > 0 ? 1 : 0);
+  q.circuits += rooms.length + q.acPoints + (q.wetRooms > 0 ? 1 : 0) + q.dedicated;
   q.doors = q.intDoors + 1;
   q.paintArea = q.paintWall + q.ceiling;
-  q.tiledFloor = q.wetFloor + (a.dryFloor === "hdf" ? 0 : q.dryFloor);
+  q.tiledFloor = q.wetFloor + (a.dryFloor === "hdf" || a.dryFloor === "other" ? 0 : q.dryFloor);
   return q;
 }
 
@@ -334,8 +421,16 @@ export const PLAN: Step[] = [
     tips: [
       ["Never change a structural element without a structural engineer.", "لا تعدّل أي عنصر إنشائي دون الرجوع إلى مهندس متخصص."],
       ["Moving a wall or appliance after first fix forces rework — fix decisions that affect routes and levels first.", "تغيير مكان حائط أو جهاز بعد التأسيس يفرض إعادة عمل — ابدأ بالقرارات التي تؤثر في المسارات والمناسيب."],
+      ["Mark walls to demolish or build on the floor plan — the estimate prices the demolition, debris, bricks, cement and sand from it.", "علّم الحوائط اللي هتتهد أو هتتبني على المسقط — المقايسة بتحسب الهدد ونقل المخلفات والطوب والأسمنت والرمل منه."],
     ],
-    materials: [],
+    materials: [
+      { id: "demol", item: ["Demolition of marked walls (incl. debris removal)", "هدم الحوائط المحددة (شامل نقل المخلفات)"], basis: "demolishArea", rate: 1, unit: U.m2, note: ["Wall area marked \"demolish\" on the plan", "مساحة الحوائط المعلّمة \"هدم\" على المسقط"], buy: ["Demolition crew", "عمال هدد"] },
+      { id: "debris", item: ["Debris to cart away", "مخلفات للنقل"], basis: "demolishArea", rate: 0.16, unit: U.m3, note: ["≈0.12 m³ per m² of wall, bulked ×1.3", "≈٠٫١٢ م³ لكل م² حائط ×١٫٣ انتفاش"], buy: ["Debris truck (نقلة رتش)", "عربية نقل رتش"] },
+      { id: "bricks", item: ["Red bricks 25×12×6", "طوب أحمر ٢٥×١٢×٦"], basis: "newWallArea", rate: 65, unit: U.pc, note: ["≈62 per m² of 12 cm wall +5%", "≈٦٢ طوبة لكل م² حائط ١٢ سم +٥٪"], buy: SHOP.build },
+      { id: "bcem", item: ["Cement for brickwork", "أسمنت للمباني"], basis: "newWallArea", rate: 0.2, unit: U.bag, note: ["≈0.2 bag per m² of 12 cm wall", "≈٠٫٢ شيكارة لكل م² حائط ١٢ سم"], buy: SHOP.build },
+      { id: "bsand", item: ["Sand for brickwork mortar", "رمل لمونة المباني"], basis: "newWallArea", rate: 0.035, unit: U.m3, note: ["≈0.035 m³ per m²", "≈٠٫٠٣٥ م³ لكل م²"], buy: SHOP.build },
+      { id: "lintels", item: ["Lintels for new openings", "أعتاب للفتحات الجديدة"], basis: "cutOpenings", rate: 1, unit: U.pc, note: ["One per opening cut into an existing wall", "واحد لكل فتحة جديدة في حائط قائم"], buy: SHOP.build },
+    ],
   },
   {
     id: "p2", title: ["Electrical first fix", "تأسيس الكهرباء"],
@@ -446,12 +541,12 @@ export const PLAN: Step[] = [
       ["Check the bathroom's outer walls and the ceiling of the flat below during the test.", "راقب الحوائط الخارجية للحمام وسقف الدور السفلي أثناء الاختبار."],
     ],
     materials: [
-      { id: "bit", item: ["Bitumen membrane rolls", "لفائف بيتومين (أنسومات)"], basis: "wetUpstand", rate: 0.115, unit: U.roll, note: ["Floor + 30 cm upstand, 15% overlap", "الأرضية + ٣٠ سم على الحوائط، ١٥٪ تراكب"], buy: SHOP.water, when: (a) => a.waterproof !== "cement" },
-      { id: "primer", item: ["Bitumen primer", "برايمر بيتوميني"], basis: "wetUpstand", rate: 0.3, unit: U.L, note: ["≈0.3 L/m²", "≈٠.٣ لتر/م²"], buy: SHOP.water, when: (a) => a.waterproof !== "cement" },
+      { id: "bit", item: ["Bitumen membrane rolls", "لفائف بيتومين (أنسومات)"], basis: "wetUpstand", rate: 0.115, unit: U.roll, note: ["Floor + 30 cm upstand, 15% overlap", "الأرضية + ٣٠ سم على الحوائط، ١٥٪ تراكب"], buy: SHOP.water, when: (a) => a.waterproof === "bitumen" || a.waterproof === "both" },
+      { id: "primer", item: ["Bitumen primer", "برايمر بيتوميني"], basis: "wetUpstand", rate: 0.3, unit: U.L, note: ["≈0.3 L/m²", "≈٠.٣ لتر/م²"], buy: SHOP.water, when: (a) => a.waterproof === "bitumen" || a.waterproof === "both" },
       { id: "roofwp", item: ["Roof waterproofing membrane", "لفائف عزل الروف"], basis: "roofArea", rate: 0.115, unit: U.roll, note: ["Roof area + 15% overlap and upstands", "مساحة الروف + ١٥٪ تراكب ورفرف"], buy: SHOP.water },
       { id: "roofins", item: ["Roof thermal insulation boards (XPS)", "ألواح عزل حراري للروف (XPS)"], basis: "roofArea", rate: 1.05, unit: U.m2, note: ["Under the screed and tiles", "أسفل الميول والبلاط"], buy: SHOP.water },
-      { id: "cemwp", item: ["Cementitious waterproofing", "عزل أسمنتي"], basis: "wetUpstand", rate: 3, unit: U.kg, note: ["Two crossed coats ≈3 kg/m²", "وجهان متعامدان ≈٣ كغ/م²"], buy: SHOP.water, when: (a) => a.waterproof !== "bitumen" },
-      { id: "protect", item: ["Cement for protective screed", "أسمنت لطبقة الحماية"], basis: "wetFloor", rate: 0.15, unit: U.bag, note: ["Thin screed over the membrane", "طبقة خفيفة فوق العزل"], buy: SHOP.build },
+      { id: "cemwp", item: ["Cementitious waterproofing", "عزل أسمنتي"], basis: "wetUpstand", rate: 3, unit: U.kg, note: ["Two crossed coats ≈3 kg/m²", "وجهان متعامدان ≈٣ كغ/م²"], buy: SHOP.water, when: (a) => a.waterproof === "cement" || a.waterproof === "both" },
+      { id: "protect", item: ["Cement for protective screed", "أسمنت لطبقة الحماية"], basis: "wetFloor", rate: 0.15, unit: U.bag, note: ["Thin screed over the membrane", "طبقة خفيفة فوق العزل"], buy: SHOP.build, when: (a) => a.waterproof !== "none" },
     ],
   },
   {
@@ -516,15 +611,15 @@ export const PLAN: Step[] = [
       ["Buy by the box: divide the order area by the box coverage and round up.", "اشترِ بالصندوق: اقسم المساحة المطلوبة على تغطية الصندوق وقرّب لأعلى."],
     ],
     materials: [
-      { id: "porc", item: ["Porcelain tiles (rooms)", "بورسلين للغرف"], basis: "dryFloor", rate: 1.09, unit: U.m2, note: ["+9% waste; round up to full boxes", "+٩٪ هالك؛ قرّب لعدد صناديق كامل"], buy: SHOP.tile, when: (a) => a.dryFloor === "porcelain" },
-      { id: "cer", item: ["Ceramic tiles (rooms)", "سيراميك للغرف"], basis: "dryFloor", rate: 1.09, unit: U.m2, note: ["+9% waste; round up to full boxes", "+٩٪ هالك؛ قرّب لعدد صناديق كامل"], buy: SHOP.tile, when: (a) => a.dryFloor === "ceramic" },
+      { id: "porc", item: ["Porcelain tiles (rooms)", "بورسلين للغرف"], basis: "dryFloor", rate: 1.15, unit: U.m2, note: ["+15% waste; round up to full boxes", "+١٥٪ هالك؛ قرّب لعدد كراتين كامل"], buy: SHOP.tile, when: (a) => a.dryFloor === "porcelain" },
+      { id: "cer", item: ["Ceramic tiles (rooms)", "سيراميك للغرف"], basis: "dryFloor", rate: 1.15, unit: U.m2, note: ["+15% waste; round up to full boxes", "+١٥٪ هالك؛ قرّب لعدد كراتين كامل"], buy: SHOP.tile, when: (a) => a.dryFloor === "ceramic" },
       { id: "hdf", item: ["HDF laminate 8 mm", "أرضيات HDF ٨ مم"], basis: "dryFloor", rate: 1.08, unit: U.m2, note: ["+8% waste", "+٨٪ هالك"], buy: SHOP.floor, when: (a) => a.dryFloor === "hdf" },
       { id: "foam", item: ["Foam underlay", "فوم عازل"], basis: "dryFloor", rate: 1.05, unit: U.m2, note: ["Under HDF", "أسفل الـHDF"], buy: SHOP.floor, when: (a) => a.dryFloor === "hdf" },
       { id: "marb", item: ["Marble slabs (rooms)", "رخام للغرف"], basis: "dryFloor", rate: 1.12, unit: U.m2, note: ["+12% for cuts", "+١٢٪ هالك"], buy: SHOP.stone, when: (a) => a.dryFloor === "marble" },
-      { id: "wetf", item: ["Wet-room floor tiles (anti-slip)", "بلاط أرضيات الحمام والمطبخ (ضد الانزلاق)"], basis: "wetFloor", rate: 1.09, unit: U.m2, note: ["+9% waste; round up to full boxes", "+٩٪ هالك؛ قرّب لعدد صناديق كامل"], buy: SHOP.tile },
-      { id: "wallt", item: ["Wall tiles (bathroom & kitchen)", "سيراميك حوائط (حمام ومطبخ)"], basis: "tileWall", rate: 1.12, unit: U.m2, note: ["+12% waste for wall cuts", "+١٢٪ هالك لقص الحوائط"], buy: SHOP.tile },
-      { id: "fsand", item: ["Sand for floor bedding", "رمل لفرشة البلاط"], basis: "tiledFloor", rate: 0.04, unit: U.m3, note: ["≈4 cm bed under tiles", "فرشة ≈٤ سم أسفل البلاط"], buy: SHOP.build },
-      { id: "fcem", item: ["Grey cement for floors", "أسمنت أسود للأرضيات"], basis: "tiledFloor", rate: 0.2, unit: U.bag, note: ["Estimate ≈0.2 bag/m² of tiled floor", "تقدير ≈٠.٢ شيكارة/م² من البلاط"], buy: SHOP.build },
+      { id: "wetf", item: ["Wet-room floor tiles (anti-slip)", "بلاط أرضيات الحمام والمطبخ (ضد الانزلاق)"], basis: "wetFloor", rate: 1.15, unit: U.m2, note: ["+15% waste; round up to full boxes", "+١٥٪ هالك؛ قرّب لعدد كراتين كامل"], buy: SHOP.tile },
+      { id: "wallt", item: ["Wall tiles (bathroom & kitchen)", "سيراميك حوائط (حمام ومطبخ)"], basis: "tileWall", rate: 1.15, unit: U.m2, note: ["+15% waste for wall cuts", "+١٥٪ هالك لقص الحوائط"], buy: SHOP.tile },
+      { id: "fsand", item: ["Sand for floor bedding", "رمل فرش البلاط"], basis: "tiledFloor", rate: 0.05, unit: U.m3, note: ["≈5 cm bed under tiles", "فرشة ≈٥ سم أسفل البلاط"], buy: SHOP.build },
+      { id: "fcem", item: ["Grey cement for floors", "أسمنت أسود للأرضيات"], basis: "tiledFloor", rate: 0.22, unit: U.bag, note: ["Estimate ≈0.22 bag/m² of tiled floor", "تقدير ≈٠٫٢٢ شيكارة/م² من البلاط"], buy: SHOP.build },
       { id: "adh", item: ["Tile adhesive (walls)", "لاصق سيراميك (حوائط)"], basis: "tileWall", rate: 5, unit: U.kg, note: ["≈5 kg/m²", "≈٥ كغ/م²"], buy: SHOP.tile },
       { id: "white", item: ["White cement / grout", "أسمنت أبيض / روبة"], basis: "tiledFloor", rate: 0.3, unit: U.kg, note: ["For joints", "للعراميس"], buy: SHOP.build },
       { id: "outtile", item: ["Outdoor anti-slip tiles or pavers", "بلاط خارجي مانع للانزلاق أو إنترلوك"], basis: "outdoorFloor", rate: 1.08, unit: U.m2, note: ["Garden and roof floors, +8% cuts", "أرضيات الحديقة والروف، +٨٪ هالك"], buy: SHOP.tile },
@@ -570,8 +665,9 @@ export const PLAN: Step[] = [
       ["Buy each colour in one batch and keep a labelled tin for touch-ups.", "اشترِ كل لون من تشغيلة واحدة واحتفظ بعبوة للترميم."],
     ],
     materials: [
-      { id: "plastic", item: ["Plastic (emulsion) wall paint", "دهان بلاستيك للحوائط"], basis: "paintWall", rate: 0.21, unit: U.L, note: ["2 coats at ≈10 m²/L per coat +7%; use the coverage on your tin", "وجهان بتغطية ≈١٠ م²/لتر للوجه +٧٪؛ استخدم التغطية المكتوبة على العبوة"], buy: SHOP.paint, when: (a) => a.paint !== "washable" },
-      { id: "wash", item: ["Washable satin wall paint", "دهان قابل للغسيل"], basis: "paintWall", rate: 0.21, unit: U.L, note: ["2 coats at ≈10 m²/L per coat +7%; use the coverage on your tin", "وجهان بتغطية ≈١٠ م²/لتر للوجه +٧٪؛ استخدم التغطية المكتوبة على العبوة"], buy: SHOP.paint, when: (a) => a.paint === "washable" },
+      { id: "plastic", item: ["Plastic (emulsion) wall paint", "دهان بلاستيك للحوائط"], basis: "mainPaintWall", rate: 0.21, unit: U.L, note: ["2 coats at ≈10 m²/L per coat +7%; use the coverage on your tin", "وجهان بتغطية ≈١٠ م²/لتر للوجه +٧٪؛ استخدم التغطية المكتوبة على العبوة"], buy: SHOP.paint, when: (a) => a.paint !== "washable" },
+      { id: "wash", item: ["Washable satin wall paint", "دهان قابل للغسيل"], basis: "mainPaintWall", rate: 0.21, unit: U.L, note: ["2 coats at ≈10 m²/L per coat +7%; use the coverage on your tin", "وجهان بتغطية ≈١٠ م²/لتر للوجه +٧٪؛ استخدم التغطية المكتوبة على العبوة"], buy: SHOP.paint, when: (a) => a.paint === "washable" },
+      { id: "wetpaint", item: ["Moisture-resistant paint (bathrooms & kitchen)", "دهان مقاوم للرطوبة (الحمامات والمطبخ)"], basis: "wetPaintArea", rate: 0.21, unit: U.L, note: ["Walls above the tiles and ceilings of wet areas, 2 coats", "الحوائط فوق السيراميك وأسقف الأماكن الرطبة، وجهين"], buy: SHOP.paint, when: (a) => a.wetPaint === "yes" },
       { id: "accent", item: ["Wallpaper or decorative paint (feature walls)", "ورق حائط أو دهان ديكوري (حائط مميز)"], basis: "accentWall", rate: 1.1, unit: U.m2, note: ["One wall per living room and bedroom", "حائط في كل معيشة وغرفة نوم"], buy: SHOP.paint, when: (a) => a.paint === "accent" },
       { id: "ceil", item: ["Ceiling paint", "دهان أسقف"], basis: "ceiling", rate: 0.21, unit: U.L, note: ["2 coats at ≈10 m²/L per coat +7%; use the coverage on your tin", "وجهان بتغطية ≈١٠ م²/لتر للوجه +٧٪؛ استخدم التغطية المكتوبة على العبوة"], buy: SHOP.paint },
       { id: "mask", item: ["Masking tape & cover film", "شريط ونايلون تغليف"], basis: "floor", rate: 1.1, unit: U.m2, note: ["Covers floors and openings", "لتغطية الأرضيات والفتحات"], buy: SHOP.paint },

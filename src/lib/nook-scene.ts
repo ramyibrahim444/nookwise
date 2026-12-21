@@ -70,7 +70,7 @@ const TONES: Record<Exclude<Tone, "accent">, { color: string; rough: number; met
 const SOFT = new Set<Tone>(["fabric", "linen", "leather", "accent"]);
 
 const photoCache = new Map<string, THREE.Texture>();
-function photoTexture(src: string, repeat = false) {
+export function photoTexture(src: string, repeat = false) {
   const k = (repeat ? "r:" : "") + src;
   let t = photoCache.get(k);
   if (!t) {
@@ -83,9 +83,9 @@ function photoTexture(src: string, repeat = false) {
 }
 
 /** Texture, tint and real-world texture size (metres) for a chosen finish, or the fallback. */
-interface SurfaceLook { map: THREE.Texture; color: string; size: number; rough: number }
+export interface SurfaceLook { map: THREE.Texture; color: string; size: number; rough: number }
 const TILES_PER_TEX: Partial<Record<TexKind, number>> = { tiles: 2, smallTiles: 4, subway: 4, marble: 2, hex: 4, pavers: 4, terrazzo: 2 };
-function lookFor(pick: FinishPick | undefined, fallback: { tex: TexKind; color: string; rough: number }): SurfaceLook {
+export function lookFor(pick: FinishPick | undefined, fallback: { tex: TexKind; color: string; rough: number }): SurfaceLook {
   if (pick?.p.startsWith("mine:")) {
     const t = customTile(pick.p.slice(5));
     if (t) return { map: photoTexture(t.src, true), color: "#ffffff", size: t.w, rough: 0.3 };
@@ -330,6 +330,7 @@ export function buildRoom(parent: THREE.Object3D, room: Room, o: BuildOptions, b
     g.position.set(it.x, 0, it.z);
     g.rotation.y = (it.rot * Math.PI) / 180;
     g.userData.itemId = it.id;
+    g.userData.box = { w: dims.w, d: dims.d, top };
     if (it.id === o.selectedId) {
       const bg = track(new THREE.BoxGeometry(dims.w + 0.06, top + 0.04, dims.d + 0.06));
       const e = new THREE.LineSegments(track(new THREE.EdgesGeometry(bg)), selMat);

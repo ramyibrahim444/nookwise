@@ -3,9 +3,13 @@
 // merchant sells (exact model names and prices vary by showroom); surface
 // products come from the finishes list. Admins and shops add their own.
 import { CATALOG, catalogItem, type Bi, type Swatch } from "@/lib/nook-catalog";
-import { FINISHES, PROVIDERS, sectionForItem, type Section, type Surface } from "@/lib/nook-brands";
+import { FINISHES, finish, PROVIDERS, sectionForItem, type Finish, type Pick as FinishPick, type Section, type Surface } from "@/lib/nook-brands";
 import type { TexKind } from "@/lib/nook-textures";
 import type { Merchant, Product } from "@/lib/market-data";
+import type { Answers } from "@/lib/nook-plan";
+import type { RoomGeo } from "@/lib/fp-quantities";
+import type { Room } from "@/lib/nook-data";
+import { tileBox, type WasteKey } from "@/lib/pricing-config";
 
 export interface CatProduct {
   id: string;
@@ -27,6 +31,19 @@ export interface CatProduct {
   /** Shop account that listed it, for quote requests through the portal. */
   owner?: string;
   custom?: boolean;
+  /** Surfaces: the brand's collection / series (e.g. "Marble look"). */
+  collection?: Bi;
+  /** Tiles: real size in cm (long side first) and box contents when the supplier publishes them. */
+  sizeCm?: [number, number];
+  boxM2?: number;
+  perBox?: number;
+  /** Paint: m² one unit covers in two coats. */
+  cover?: number;
+  /** Product page on the supplier's site. */
+  url?: string;
+  /** Catalogue source that supplied it (see catalog-providers); undefined = built-in list. */
+  source?: string;
+  inStock?: boolean;
 }
 
 const PC: Bi = ["piece", "قطعة"], SET: Bi = ["set", "طقم"], RUN: Bi = ["per metre run", "للمتر الطولي"], STEP: Bi = ["per step", "للدرجة"], M2: Bi = ["m²", "م²"];
@@ -200,13 +217,37 @@ function itemProducts(): CatProduct[] {
   return out;
 }
 
+const COL = {
+  matt: ["Interior matt", "بلاستيك مط داخلي"], wet: ["Washable & wet areas", "قابل للغسيل وللأماكن الرطبة"], soft: ["Silk & velvet", "حرير وقطيفة"],
+  ceil: ["Ceilings & primers", "أسقف وبرايمر"], deco: ["Decorative effects", "دهانات ديكورية"],
+  marble: ["Marble look", "شكل رخام"], wood: ["Wood look", "شكل خشب"], cement: ["Cement look", "شكل أسمنت"], terrazzo: ["Terrazzo look", "شكل تيرازو"],
+  slab: ["Large slabs", "بلاطات كبيرة"], plain: ["Plain porcelain", "بورسلين سادة"], ceramic: ["Floor ceramic", "سيراميك أرضيات"],
+  outdoor: ["Outdoor", "خارجي"], stone: ["Natural stone", "حجر طبيعي"], laminate: ["Laminate & parquet", "باركيه وأرضيات خشب"], grass: ["Grass", "نجيل"], deck: ["Decking", "ديك"],
+  wall: ["Wall ceramic", "سيراميك حوائط"], subway: ["Subway & mosaic", "ساب واي وموزاييك"], decor: ["Decor", "ديكور"],
+} as const satisfies Record<string, Bi>;
+
+/** The collection a built-in line belongs to (brands group their ranges by look). */
+function collectionOf(f: Finish): Bi {
+  if (f.surface === "wall") return /effect/.test(f.id) ? COL.deco : /ceiling|sealer/.test(f.id) ? COL.ceil : f.wet ? COL.wet : /silk|velvet/.test(f.id) ? COL.soft : COL.matt;
+  if (f.surface === "tile") return f.tex === "subway" || f.tex === "hex" ? COL.subway : f.tex === "smallTiles" ? COL.decor : f.tex === "marble" ? COL.marble : COL.wall;
+  if (f.provider === "marbleyard") return COL.stone;
+  if (f.provider === "flooring") return COL.laminate;
+  if (/slab/.test(f.id)) return COL.slab;
+  return { marble: COL.marble, planks: COL.wood, concrete: COL.cement, terrazzo: COL.terrazzo, pavers: COL.outdoor, grass: COL.grass, deck: COL.deck }[f.tex as string]
+    ?? (/porc/.test(f.id) ? COL.plain : COL.ceramic);
+}
+
+export const sectionOfSurface = (s: Surface): Section => (s === "wall" ? "paint" : s === "floor" ? "floor" : "wallTile");
+export const surfaceOfSection = (s: Section): Surface | undefined => (s === "paint" ? "wall" : s === "floor" ? "floor" : s === "wallTile" ? "tile" : undefined);
+export const sizeNote = (sz: [number, number]): Bi => [`${sz[0]} × ${sz[1]} cm`, `${sz[0]} × ${sz[1]} سم`];
+
 /** Products for surfaces (paint, floors, wall tiles), from the finishes list. */
 function surfaceProducts(): CatProduct[] {
   return FINISHES.map((f) => ({
-    id: `f-${f.id}`, merchant: f.provider, section: f.surface === "wall" ? "paint" as const : f.surface === "floor" ? "floor" as const : "wallTile" as const,
-    kind: "surface", surface: f.surface, finishId: f.id, tex: f.tex, name: f.line,
+    id: `f-${f.id}`, merchant: f.provider, section: sectionOfSurface(f.surface),
+    kind: "surface", surface: f.surface, finishId: f.id, tex: f.tex, name: f.line, collection: collectionOf(f),
     colors: f.shades.map((x) => ({ hex: x.hex, name: x.name })), price: f.price, unit: f.unit,
-    ...(f.sizeCm ? { note: [`${f.sizeCm[0]} × ${f.sizeCm[1]} cm`, `${f.sizeCm[0]} × ${f.sizeCm[1]} سم`] as Bi } : {}),
+    ...(f.sizeCm ? { note: sizeNote(f.sizeCm), sizeCm: f.sizeCm } : {}), ...(f.cover ? { cover: f.cover } : {}),
   }));
 }
 
@@ -227,7 +268,7 @@ export function allProducts(extra: Product[], hidden: string[] = []): CatProduct
       id: p.id, merchant: p.merchant, kind: surface ? "surface" : p.kind, variant: p.variant, surface,
       section: surface ? (surface === "wall" ? "paint" : surface === "floor" ? "floor" : "wallTile") : c ? sectionForItem(c.group, p.kind) : "furniture",
       name: p.name, colors: [{ hex: p.color, name: p.colorName ?? ["Colour", "اللون"] }], price: p.price, unit: p.unit, image: p.image,
-      tex: p.finish?.tex as TexKind | undefined, owner: p.owner, custom: true,
+      tex: p.finish?.tex as TexKind | undefined, owner: p.owner, custom: true, ...(p.finish?.sizeCm ? { sizeCm: p.finish.sizeCm, note: sizeNote(p.finish.sizeCm) } : {}),
     };
   });
   return [...added, ...builtInProducts()].filter((p) => !hide.has(p.id));
@@ -247,4 +288,91 @@ export const CATALOG_SECTIONS: Section[] = ["furniture", "kitchen", "appliance",
 /** Kinds that appear in a section (for the type filter). */
 export function kindsIn(section: Section): string[] {
   return CATALOG.filter((c) => c.group !== "mine" && sectionForItem(c.group, c.id) === section).map((c) => c.id);
+}
+
+/** The catalogue product behind a room's surface pick ("custom:<id>" or a finish id). */
+export function productForPick(all: CatProduct[], pk: FinishPick | undefined): CatProduct | undefined {
+  if (!pk) return undefined;
+  if (pk.p.startsWith("custom:")) { const id = pk.p.slice(7); return all.find((p) => p.id === id); }
+  return all.find((p) => p.finishId === pk.p) ?? builtInProducts().find((p) => p.finishId === pk.p);
+}
+
+// ---------------- Quantities for one room ----------------
+
+/** Waste category for a surface product (ceramics and porcelain 15% by default). */
+export function wasteKeyFor(p: CatProduct): WasteKey {
+  if (p.section === "paint") return "paint";
+  if (p.section === "wallTile") return "wallTile";
+  if (p.tex === "grass" || p.tex === "deck") return "default";
+  if (p.merchant === "flooring" || /hdf|laminate|parquet|spc/i.test(p.name[0])) return "hdf";
+  if (p.merchant === "marbleyard") return "marble";
+  return /porcelain/i.test(p.name[0]) || /porc/.test(p.finishId ?? "") ? "porcelain" : "ceramic";
+}
+
+/** Longest wall of a room: from its drawn outline, else the longer side. */
+function longestWall(room: Room, geo?: RoomGeo | null) {
+  const poly = geo?.poly;
+  if (poly && poly.length > 2) {
+    let best = 0;
+    poly.forEach((a, i) => { const b = poly[(i + 1) % poly.length]; best = Math.max(best, Math.hypot(b.x - a.x, b.z - a.z)); });
+    if (best > 0) return best;
+  }
+  return Math.max(room.width, room.length);
+}
+
+/** Net m² of a surface in a room: floor area; bathroom walls (full height or 1.2 m) or the kitchen splash-back; walls + ceiling for paint. */
+export function surfaceAreaFor(s: Surface, room: Room, geo?: RoomGeo | null, answers?: { bathWalls?: Answers["bathWalls"] } | null) {
+  const floor = geo?.area ?? room.width * room.length;
+  const h = geo?.height ?? room.height;
+  const walls = geo?.netWallArea ?? Math.max(0, 2 * (room.width + room.length) * room.height * 0.88);
+  const full = (answers?.bathWalls ?? "full") === "full";
+  const tiled = room.type === "bathroom" ? (full ? walls : walls * Math.min(1, 1.2 / Math.max(h, 0.1))) : room.type === "kitchen" ? 0.65 * longestWall(room, geo) : 0;
+  if (s === "floor") return floor;
+  if (s === "tile") return tiled;
+  return Math.max(0, walls - tiled) + floor;
+}
+
+export interface SurfaceNeed {
+  surface: Surface;
+  /** Net area (m²) and the waste share added to it. */
+  area: number; waste: number; gross: number;
+  unit: "m2" | "bucket" | "other";
+  /** Tiles: boxes, what one box holds and the m² that buys. */
+  boxes?: number; boxM2?: number; perBox?: number; buyM2?: number; sizeCm?: [number, number];
+  /** Paint: buckets and m² per bucket (two coats). */
+  buckets?: number; cover?: number;
+  low: number | null; high: number | null;
+}
+
+const NO_BOX = new Set<string>(["grass", "deck", "pavers"]);
+
+/**
+ * How much of a surface product a room needs: area + waste, rounded up to whole
+ * boxes (tiles) or buckets (paint), and what that costs at the product's price.
+ * `size` overrides the tile size (cm) when the product doesn't say.
+ */
+export function surfaceNeed(p: CatProduct, room: Room, geo: RoomGeo | null | undefined, answers: { bathWalls?: Answers["bathWalls"] } | null | undefined, wasteMap: Partial<Record<WasteKey, number>>, size?: [number, number]): SurfaceNeed {
+  const surface = p.surface ?? surfaceOfSection(p.section) ?? "floor";
+  const area = Math.round(surfaceAreaFor(surface, room, geo, answers) * 100) / 100;
+  const waste = wasteMap[wasteKeyFor(p)] ?? 0.1;
+  const gross = area * (1 + waste);
+  const lo = p.price?.[0] ?? null, hi = p.price?.[1] ?? null;
+  const cost = (q: number) => ({ low: lo === null ? null : Math.round(q * lo), high: hi === null ? null : Math.round(q * hi) });
+  const isBucket = surface === "wall" || /bucket|بستلة|gallon|جالون/i.test(p.unit[0] + p.unit[1]);
+  if (isBucket) {
+    const cover = p.cover ?? finish(p.finishId)?.cover ?? 40;
+    const buckets = area > 0 ? Math.max(1, Math.ceil(gross / cover - 1e-9)) : 0;
+    return { surface, area, waste, gross, unit: "bucket", buckets, cover, ...cost(buckets) };
+  }
+  const sz = p.sizeCm ?? size;
+  if (sz && !NO_BOX.has(p.tex ?? "") && p.merchant !== "marbleyard") {
+    const std = tileBox(sz[0], sz[1]);
+    const boxM2 = p.boxM2 && p.boxM2 > 0 ? p.boxM2 : std.boxM2;
+    const perBox = p.perBox && p.perBox > 0 ? p.perBox : p.boxM2 ? Math.max(1, Math.round(boxM2 / ((sz[0] / 100) * (sz[1] / 100)))) : std.perBox;
+    const boxes = area > 0 ? Math.ceil(gross / boxM2 - 1e-9) : 0;
+    const buyM2 = Math.round(boxes * boxM2 * 100) / 100;
+    return { surface, area, waste, gross, unit: "m2", boxes, boxM2, perBox, buyM2, sizeCm: sz, ...cost(buyM2) };
+  }
+  const buy = Math.ceil(gross * 10) / 10;
+  return { surface, area, waste, gross, unit: /m²|م²|m2/.test(p.unit[0]) ? "m2" : "other", buyM2: buy, ...cost(buy) };
 }

@@ -95,6 +95,12 @@ photo. Workers AI reads images with `@cf/meta/llama-4-scout-17b-16e-instruct`
 (fallback `@cf/google/gemma-3-12b-it`); set `VISION_MODEL` to change it. With
 Groq, `GROQ_VISION_MODEL` defaults to `meta-llama/llama-4-scout-17b-16e-instruct`.
 
+## Shop price feeds (optional)
+`/api/catalog` relays shop product feeds for the catalogue (cached 6 hours). The Cleopatra
+store is allowed by default; add other shops in Settings → Variables and Secrets →
+`CATALOG_HOSTS` = `shop.example.com, www.other-shop.com`, then redeploy. Check:
+`https://<your-site>/api/catalog?url=https://www.cleopatraceramics.store/wp-json/wc/store/v1/products?per_page=1`.
+
 ## Troubleshooting
 | What you see | What to do |
 |---|---|

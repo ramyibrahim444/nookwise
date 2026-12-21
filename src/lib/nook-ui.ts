@@ -2,6 +2,10 @@ import { create } from "zustand";
 
 export type StudioTab = "concept" | "space" | "plan";
 
+/** The studio flow: start → floor plan → 3D & design → estimate → finishing steps → outputs. */
+export type StudioStep = "start" | "plan" | "design" | "estimate" | "steps" | "outputs";
+export const STEP_VIEW: Record<StudioStep, "design" | "rooms" | "plan"> = { start: "design", plan: "design", design: "rooms", estimate: "plan", steps: "plan", outputs: "plan" };
+
 /** Top-level tabs of the portal. Admin-made pages are "page:<id>". */
 export type View = "home" | "design" | "rooms" | "plan" | "services" | "help" | "account" | "admin" | `page:${string}`;
 
@@ -33,6 +37,9 @@ interface UiState {
   catalog: CatalogOpen | null;
   /** Notification list open in the header. */
   bellOpen: boolean;
+  /** Current step of the studio flow, and a room to open in the 3D designer. */
+  studioStep: StudioStep;
+  focusRoom: string | null;
   set: (p: Partial<Omit<UiState, "set">>) => void;
 }
 
@@ -61,6 +68,8 @@ export const useUi = create<UiState>((set) => ({
   requestId: null,
   catalog: null,
   bellOpen: false,
+  studioStep: fromHash() === "rooms" ? "design" : fromHash() === "plan" ? "estimate" : "start",
+  focusRoom: null,
   set: (p) =>
     set((s) => {
       const next: Partial<UiState> = { ...p };
@@ -68,6 +77,12 @@ export const useUi = create<UiState>((set) => ({
       if (p.accountOpen) { next.view = "account"; next.accountOpen = false; }
       if (p.adminOpen) { next.view = "admin"; next.adminOpen = false; }
       if (p.view && VIEW_TAB[p.view] && !p.studioTab) next.studioTab = VIEW_TAB[p.view];
+      // Opening a studio tab directly lands on that tab's first step (unless a step was given).
+      if (p.view && !p.studioStep && STEP_VIEW[s.studioStep] !== p.view) {
+        if (p.view === "design") next.studioStep = "start";
+        if (p.view === "rooms") next.studioStep = "design";
+        if (p.view === "plan") next.studioStep = "estimate";
+      }
       if (next.view && next.view !== s.view) pushHash(next.view);
       return next;
     }),
@@ -92,6 +107,12 @@ if (typeof window !== "undefined") {
 /** Opens a tab and scrolls to its top. */
 export function goView(v: View) {
   useUi.getState().set({ view: v });
+  afterRender(() => window.scrollTo({ top: 0, behavior: reduce() ? "auto" : "smooth" }));
+}
+
+/** Opens a step of the studio flow (and its tab). */
+export function goStep(step: StudioStep, focusRoom?: string | null) {
+  useUi.getState().set({ view: STEP_VIEW[step], studioStep: step, ...(focusRoom !== undefined ? { focusRoom } : {}) });
   afterRender(() => window.scrollTo({ top: 0, behavior: reduce() ? "auto" : "smooth" }));
 }
 

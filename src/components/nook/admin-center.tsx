@@ -9,6 +9,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { AdminSiteEditor } from "@/components/nook/admin-sheet";
 import { AdminCatalogue, AdminLayout, AdminNotifications, AdminTestAccounts } from "@/components/nook/admin-extra";
+import { AdminCatalogSources } from "@/components/nook/admin-catalog-sources";
+import { PricingEditor } from "@/components/nook/pricing-editor";
 import { JobThread } from "@/components/nook/jobs-panel";
 import { StateBadge } from "@/components/nook/requests-board";
 import { Stars, StatusBadge, SvcIcon, WhoName } from "@/components/nook/market-ui";
@@ -17,7 +19,7 @@ import { PRICE_MODELS, hiresOf, providerServices, questionsFor, scoreOf, type Bi
 import { closesIn, fmtMoney, requestState } from "@/lib/market-schedule";
 import {
   deleteAccount, deleteRating, deleteRequest, moveService, newCatId, newServiceId, removeCat, removeSamples, removeService, restoreCatalogue, restoreSamples,
-  saveAccount, updateRating, updateRequest, upsertCat, upsertService, useMarket,
+  saveAccount, updateRating, updateRequest, updateSettings, upsertCat, upsertService, useMarket,
 } from "@/lib/market-store";
 import { SECTIONS, type Section } from "@/lib/nook-brands";
 import { pick } from "@/lib/nook-catalog";
@@ -129,6 +131,7 @@ export function AdminView({ canEdit }: { canEdit: boolean }) {
             <TabsTrigger value="jobs">{t("jobs")}{newJobs > 0 && ` (${newJobs})`}</TabsTrigger>
             <TabsTrigger value="requests">{t("requests")}</TabsTrigger>
             <TabsTrigger value="catalogue">{pick(lang, ["Catalogue", "الكتالوج"])}</TabsTrigger>
+            <TabsTrigger value="pricing">{pick(lang, ["Prices & constants", "الأسعار والثوابت"])}</TabsTrigger>
             <TabsTrigger value="notify">{pick(lang, ["Notifications", "الإشعارات"])}</TabsTrigger>
             <TabsTrigger value="layout">{pick(lang, ["Home & layout", "الرئيسية والتخطيط"])}</TabsTrigger>
             <TabsTrigger value="test">{pick(lang, ["Test accounts", "حسابات تجريبية"])}</TabsTrigger>
@@ -142,6 +145,7 @@ export function AdminView({ canEdit }: { canEdit: boolean }) {
         <TabsContent value="jobs" className="pt-4"><JobsAdmin /></TabsContent>
         <TabsContent value="requests" className="pt-4"><RequestsAdmin /></TabsContent>
         <TabsContent value="catalogue" className="pt-4"><AdminCatalogue /></TabsContent>
+        <TabsContent value="pricing" className="space-y-6 pt-4"><AdminPricing /><AdminCatalogSources /></TabsContent>
         <TabsContent value="notify" className="pt-4"><AdminNotifications /></TabsContent>
         <TabsContent value="layout" className="pt-4"><AdminLayout /></TabsContent>
         <TabsContent value="test" className="pt-4"><AdminTestAccounts /></TabsContent>
@@ -513,5 +517,18 @@ function RequestsAdmin() {
         );
       })}
     </ul>
+  );
+}
+
+/** Site-wide costing constants (waste, hidden costs, level factors, unit prices, profiles, supplier discounts). */
+function AdminPricing() {
+  const lang = useLang();
+  const pricing = useMarket((s) => s.settings.pricing);
+  return (
+    <section className="space-y-2">
+      <h3 className="font-display text-xl">{pick(lang, ["Prices & constants for everyone", "الأسعار والثوابت لكل المستخدمين"])}</h3>
+      <p className="text-sm text-muted-foreground">{pick(lang, ["Defaults for every estimate on this site. Experts can still override them for their own project.", "القيم الافتراضية لكل مقايسة على الموقع. الخبراء يقدروا يغيّروها لمشروعهم بس."])}</p>
+      <PricingEditor value={pricing} onChange={(next) => updateSettings((st) => ({ ...st, pricing: next }))} scope="site" />
+    </section>
   );
 }

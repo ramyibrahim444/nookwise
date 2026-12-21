@@ -317,25 +317,43 @@ html { scroll-behavior: smooth; }
 @media (prefers-reduced-motion: reduce) { .nk-marquee { animation: none; } }
 .nk-grain { background-image: radial-gradient(color-mix(in oklch, var(--foreground) 9%, transparent) 1px, transparent 1px); background-size: 14px 14px; }
 
-/* Arabic: system Arabic faces (no downloads); no tracking on joined script */
-html[lang="ar"] body {
-  font-family: "Geist Variable", "Segoe UI", "SF Arabic", "Geeza Pro", "Noto Sans Arabic", Tahoma, sans-serif;
+/* Arabic: an embedded Arabic face (Noto Sans Arabic, OFL) so screens and the PDF report look the same everywhere;
+   it only downloads when Arabic text is on the page. No tracking on joined script. */
+@font-face { font-family: "Architectly Arabic"; src: url("./assets/fonts/noto-sans-arabic-400.woff") format("woff"); font-weight: 100 500; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F; }
+@font-face { font-family: "Architectly Arabic"; src: url("./assets/fonts/noto-sans-arabic-700.woff") format("woff"); font-weight: 600 900; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F; }
+html[lang="ar"] body, .nk-report {
+  font-family: "Geist Variable", "Architectly Arabic", "Segoe UI", "SF Arabic", "Geeza Pro", "Noto Sans Arabic", Tahoma, sans-serif;
 }
-html[lang="ar"] .font-display {
-  font-family: "Noto Naskh Arabic", "Amiri", "Traditional Arabic", "Arabic Typesetting", "Geeza Pro", ui-serif, serif;
+html[lang="ar"] .font-display, .nk-report[lang="ar"] .font-display {
+  font-family: "Architectly Arabic", "Noto Naskh Arabic", "Amiri", "Geeza Pro", ui-serif, serif;
+  font-weight: 700;
   line-height: 1.35;
 }
 html[lang="ar"] .tracking-tight { letter-spacing: 0; }
 
-/* Print / Save as PDF: only the plan table */
+/* Print / Save as PDF: only the target (the plan table or the report) */
 @media print {
   body:has([data-print-target]) * { visibility: hidden; }
   [data-print-target], [data-print-target] * { visibility: visible; }
   [data-print-target] { position: absolute; inset: 0 auto auto 0; width: 100%; border: 0; }
   header { display: none; }
+  /* The report is laid out as A4 pages already: print them edge to edge, one per sheet. */
+  .nk-report[data-print-target] { page: report; width: auto; }
+  .nk-report[data-print-target] > div { border: 0; break-after: page; }
 }
+@page report { size: A4; margin: 0; }
 
 /* Tab change */
 @keyframes nk-fade { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
 .nk-fade { animation: nk-fade .28s ease-out both; }
 @media (prefers-reduced-motion: reduce) { .nk-fade { animation: none; } }
+
+/* Catalogue pictures: a soft sweep while one is being drawn, then a fade in. */
+@keyframes nk-shimmer { from { transform: translateX(-100%) } to { transform: translateX(100%) } }
+.nk-shimmer { background: linear-gradient(100deg, transparent 20%, rgb(255 255 255 / .55) 50%, transparent 80%); animation: nk-shimmer 1.3s ease-in-out infinite; }
+@keyframes nk-fade-in { from { opacity: 0 } to { opacity: 1 } }
+.nk-fade-in { animation: nk-fade-in .25s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .nk-shimmer, .nk-fade-in { animation: none; } }
+/* Sections reached from a jump link stop below the sticky header (and, on wide screens, the section bar). */
+[data-fold] { scroll-margin-top: calc(var(--hdr, 4rem) + 1rem); }
+@media (min-width: 1024px) { [data-fold] { scroll-margin-top: calc(var(--hdr, 4rem) + 7rem); } }

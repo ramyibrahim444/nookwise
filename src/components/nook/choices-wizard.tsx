@@ -2,12 +2,38 @@ import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, ClipboardList, Pencil, Wand2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { pick } from "@/lib/nook-catalog";
-import { DEFAULT_ANSWERS, QUESTIONS, answerLabel, type Answers } from "@/lib/nook-plan";
+import { DEFAULT_ANSWERS, QUESTIONS, answerLabel, type Answers, type NumInput } from "@/lib/nook-plan";
 import { useLang, useNook } from "@/lib/nook-store";
 import { useChoiceTx } from "@/lib/nook-choice-tx";
 import { cn } from "@/lib/utils";
+
+/** A typed number answer (budget, tile height); empty clears optional ones. */
+function NumberAnswer({ input, value, onChange, lang }: { input: NumInput; value: number | undefined; onChange: (v: number | undefined) => void; lang: "en" | "ar" }) {
+  const id = `num-${input.key}`;
+  return (
+    <div className="space-y-1.5">
+      <label htmlFor={id} className="text-sm font-medium">{pick(lang, input.label)}</label>
+      <div className="flex items-center gap-2">
+        <Input
+          id={id} type="number" inputMode="decimal" dir="ltr" className="max-w-52 tabular-nums" min={input.min} max={input.max} step={input.step}
+          placeholder={input.placeholder ? pick(lang, input.placeholder) : undefined}
+          value={value ?? ""}
+          onChange={(e) => {
+            const raw = e.target.value.trim();
+            if (raw === "") { onChange(input.optional ? undefined : value); return; }
+            const n = Number(raw);
+            if (Number.isFinite(n)) onChange(Math.min(input.max, Math.max(0, n)));
+          }}
+        />
+        <span className="text-sm text-muted-foreground">{pick(lang, input.unit)}</span>
+      </div>
+      {input.optional && <p className="text-xs text-muted-foreground">{pick(lang, ["Optional — leave empty to skip.", "اختياري — سيبه فاضي لو مش عايز تحدد."])}</p>}
+    </div>
+  );
+}
 
 function Wizard({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const lang = useLang();
@@ -31,7 +57,8 @@ function Wizard({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boole
           <p className="text-xs text-muted-foreground tabular-nums">{tx("q", { n: i + 1, t: QUESTIONS.length })}</p>
           <Progress value={((i + 1) / QUESTIONS.length) * 100} aria-label={tx("q", { n: i + 1, t: QUESTIONS.length })} />
         </div>
-        <fieldset className="space-y-2">
+        {q.input && <NumberAnswer input={q.input} lang={lang} value={draft[q.input.key]} onChange={(v) => setDraft((d) => ({ ...d, [q.input!.key]: v }))} />}
+        {q.options.length > 0 && <fieldset className="space-y-2">
           <legend className="sr-only">{pick(lang, q.q)}</legend>
           {q.options.map((o) => {
             const id = `q-${q.key}-${o.value}`;
@@ -49,7 +76,10 @@ function Wizard({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boole
               </label>
             );
           })}
-        </fieldset>
+        </fieldset>}
+        {q.follow && draft[q.key] === q.follow.when && (
+          <NumberAnswer input={q.follow.input} lang={lang} value={draft[q.follow.input.key]} onChange={(v) => setDraft((d) => ({ ...d, [q.follow!.input.key]: v ?? DEFAULT_ANSWERS[q.follow!.input.key] }))} />
+        )}
         <DialogFooter className="flex-row justify-between gap-2 sm:justify-between">
           <Button variant="ghost" disabled={i === 0} onClick={() => setI((n) => n - 1)}>
             {lang === "ar" ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />} {tx("back")}
@@ -80,7 +110,10 @@ export function ChoicesCard() {
         <ClipboardList className="mt-1 size-5 shrink-0 text-primary" aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <h3 id="choices-title" className="font-display text-xl">{tx("title")}</h3>
-          {!answers && <p className="mt-1 max-w-prose text-sm text-muted-foreground">{tx("intro")}</p>}
+          {!answers && <p className="mt-1 max-w-prose text-sm text-muted-foreground">{pick(lang, [
+            `Before we size and price materials, answer ${QUESTIONS.length} quick questions about your flat, your budget and the finishes you want. Each option explains what it means — not sure? keep the recommended one.`,
+            `قبل ما نحسب الخامات ونسعّرها، جاوب على ${QUESTIONS.length} سؤال سريع عن شقتك وميزانيتك والتشطيب اللي عايزه. كل اختيار بيشرح معناه — مش متأكد؟ سيب الاختيار الموصى بيه.`,
+          ])}</p>}
         </div>
         <div className="flex flex-wrap gap-2">
           {answers ? (

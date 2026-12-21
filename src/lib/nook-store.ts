@@ -1,9 +1,14 @@
 import { cleanFinish } from "@/lib/nook-brands";
 import { create } from "zustand";
-import { CONCEPTS, DEFAULT_CONTENT, DEFAULT_ROOMS, type HomeView, type Room, type RoomOption, type SiteContent } from "@/lib/nook-data";
+import { CONCEPTS, DEFAULT_CONTENT, type HomeView, type Room, type RoomOption, type SiteContent } from "@/lib/nook-data";
 import { DEFAULT_CONTENT_AR, translate, type Lang, type UiKey } from "@/lib/nook-i18n";
 import { catalogItem, defaultItems, guessType, ROOM_TYPES, setCustomItems, type CustomItem, type PlacedItem } from "@/lib/nook-catalog";
 import { DEFAULT_ANSWERS, type Answers } from "@/lib/nook-plan";
+import { cleanPlan, type Plans } from "@/lib/fp-model";
+import { ensurePlans } from "@/lib/fp-rooms";
+import { tidyHome } from "@/lib/home-layout";
+import { UNIT_DEFAULTS } from "@/lib/nook-units";
+import { cleanOverrides, type PricingOverrides } from "@/lib/pricing-config";
 
 export const KEY = "nookwise:records";
 const VERSION = 3;
@@ -41,11 +46,22 @@ export interface NookData {
   unitType?: string;
   views?: HomeView[];
   activeView?: string;
+  /** Floor plans by floor ("0", "1", …): walls, doors, windows and columns. */
+  plans?: Plans;
+  /** Simple (guided) or expert (engineer) mode. */
+  mode?: "simple" | "expert";
+  /** Expert-mode changes to the costing constants for this project. */
+  pricing?: PricingOverrides;
+  /** The start screen was completed (template picked, upload traced or blank plan). */
+  started?: boolean;
 }
 
 export type SaveState = "idle" | "saved" | "failed" | "unreadable";
 
 const c0 = CONCEPTS[0];
+// First visit: the usual apartment (two bedrooms, a bathroom, a kitchen, the reception and a balcony)
+// on its tidy sample plan — the same home the start screen's type and counts describe.
+const START = tidyHome("apartment", UNIT_DEFAULTS.apartment, "en");
 export const DEFAULT_DATA: NookData = {
   lang: "en",
   content: DEFAULT_CONTENT,
@@ -54,7 +70,9 @@ export const DEFAULT_DATA: NookData = {
   wall: c0.wall,
   floor: c0.floor,
   accent: c0.accent,
-  rooms: DEFAULT_ROOMS,
+  rooms: START.rooms,
+  plans: START.plans,
+  mode: "simple",
   done: {},
   requests: [],
   profile: null,
@@ -91,8 +109,10 @@ export function upgradeRoom(r: unknown): Room | null {
     ? o.options.filter((x): x is RoomOption => !!x && typeof x === "object" && typeof x.id === "string" && typeof x.name === "string" && Array.isArray(x.items))
       .map((x) => ({ ...x, items: x.items.filter((i) => !!i && typeof i.kind === "string" && !!catalogItem(i.kind)), finish: cleanFinish(x.finish) }))
     : undefined;
+  const loop = Array.isArray(o.loop) && o.loop.length >= 3 && o.loop.every((x) => typeof x === "string") ? { loop: o.loop } : {};
+  const origin = o.origin && typeof o.origin === "object" && Number.isFinite(o.origin.x) && Number.isFinite(o.origin.z) ? { origin: { x: o.origin.x, z: o.origin.z } } : {};
   return {
-    id: typeof o.id === "string" ? o.id : uid("r"), name, type, width, length, height, items: clean, ...pos, ...(finish ? { finish } : {}),
+    id: typeof o.id === "string" ? o.id : uid("r"), name, type, width, length, height, items: clean, ...pos, ...loop, ...origin, ...(finish ? { finish } : {}),
     ...(level !== undefined ? { level } : {}), ...(options?.length ? { options, activeOption: options.some((x) => x.id === o.activeOption) ? o.activeOption : options[0].id } : {}),
   };
 }
@@ -106,6 +126,17 @@ export function upgradeCustom(v: unknown): CustomItem[] {
   if (!Array.isArray(v)) return [];
   return v.filter((c): c is CustomItem => !!c && typeof c === "object" && typeof c.id === "string" && typeof c.src === "string" && typeof c.name === "string" && [c.w, c.d, c.h].every((n) => typeof n === "number" && n > 0))
     .map((c) => ({ ...c, wall: !!c.wall, tile: c.tile === true ? true : undefined }));
+}
+
+export function upgradePlans(v: unknown): Plans | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const out: Plans = {};
+  for (const [k, p] of Object.entries(v as Record<string, unknown>)) {
+    if (!/^[0-3]$/.test(k)) continue;
+    const c = cleanPlan(p);
+    if (c) out[k] = c;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 export function upgradeAnswers(v: unknown): Answers | null {
@@ -147,7 +178,11 @@ function readStored(): ReadResult {
       .map((r) => { const id = seen.has(r.id) ? uid("r") : r.id; seen.add(id); return id === r.id ? r : { ...r, id }; });
     const answers = upgradeAnswers((data as Partial<NookData>).answers);
     const views = upgradeViews(data.views);
-    return { kind: "ok", data: { ...DEFAULT_DATA, ...data, lang, contentAr, rooms, answers, custom, views, content: rebrand({ ...DEFAULT_CONTENT, ...data.content }) } };
+    // Homes saved before floor plans existed get one (from their room positions).
+    const ensured = ensurePlans(rooms, upgradePlans((data as Partial<NookData>).plans), lang);
+    const mode = (data as Partial<NookData>).mode === "expert" ? "expert" as const : "simple" as const;
+    const pricing = cleanOverrides((data as Partial<NookData>).pricing);
+    return { kind: "ok", data: { ...DEFAULT_DATA, ...data, lang, contentAr, rooms: ensured.rooms, answers, custom, views, plans: ensured.plans, mode, pricing, content: rebrand({ ...DEFAULT_CONTENT, ...data.content }) } };
   } catch {
     return { kind: "unavailable" };
   }
@@ -165,13 +200,14 @@ function pick(s: NookData): NookData {
     content: s.content, conceptId: s.conceptId, wall: s.wall, floor: s.floor, accent: s.accent,
     rooms: s.rooms, done: s.done, requests: s.requests, profile: s.profile, answers: s.answers, custom: s.custom,
     unitType: s.unitType, views: s.views, activeView: s.activeView,
+    plans: s.plans, mode: s.mode, pricing: s.pricing, started: s.started,
   };
 }
 
 const initial = readStored();
 
 export const useNook = create<Store>((set, get) => ({
-  ...(initial.kind === "ok" ? initial.data : DEFAULT_DATA),
+  ...(initial.kind === "ok" ? initial.data : { ...DEFAULT_DATA, unitType: "apartment" }),
   saveState: initial.kind === "bad" ? "unreadable" : initial.kind === "unavailable" ? "failed" : "idle",
   update: (fn) => {
     // Re-read the saved value before writing so another tab's change is kept.
